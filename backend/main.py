@@ -16,11 +16,12 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validator
+from pydantic import BaseModel, Field, SecretStr, StrictInt, ValidationError, field_validator
 
 from . import (
     ai,
@@ -70,6 +71,10 @@ app.add_middleware(
 
 @app.middleware("http")
 async def same_origin(request, call_next):
+    path = request.scope["path"]
+    if path.startswith("/api/v1/") and path.endswith("/"):
+        request.scope["path"] = path.removesuffix("/")
+
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") not in config.ORIGINS:
@@ -104,6 +109,32 @@ async def upstream_error(request, exc):
         "Upstream operation failed: %s", type(exc).__name__
     )
     return JSONResponse({"detail": "云端服务暂不可用，请稍后重试。"}, status_code=503)
+
+
+VALIDATION_FIELD_LABELS = {
+    "difficulty": "难度",
+    "email": "邮箱",
+    "image_ids": "作答图片",
+    "kind": "反馈类型",
+    "knowledge": "知识点",
+    "page": "页码",
+    "page_size": "每页题数",
+    "pageSize": "每页题数",
+    "password": "密码",
+    "q": "关键词",
+    "result": "结果",
+    "tag": "标签",
+    "type": "题型",
+    "year": "年份",
+}
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, exc: RequestValidationError):
+    location = exc.errors()[0]["loc"]
+    label = VALIDATION_FIELD_LABELS.get(location[1]) if len(location) > 1 else None
+    detail = f"请检查{label}参数。" if label else "请检查请求参数。"
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 class AuthInput(BaseModel):
@@ -605,7 +636,16 @@ def delete_ai_key(request: Request):
 
 
 @app.get("/api/v1/problems")
-def problems(request: Request, page: int = 1, page_size: int = 12):
+def problems(
+    request: Request,
+    page: int = 1,
+    page_size: int | None = None,
+    page_size_alias: int | None = Query(None, alias="pageSize"),
+):
+    if page_size is None:
+        page_size = 12 if page_size_alias is None else page_size_alias
+    elif page_size_alias is not None and page_size_alias != page_size:
+        raise HTTPException(400, "page_size 和 pageSize 必须一致。")
     if page < 1 or not 1 <= page_size <= 100:
         raise HTTPException(400, "分页参数无效。")
     user = current_user(request, False)
@@ -710,16 +750,23 @@ def daily_status(request: Request):
     }
 
 
+class DailyFilters(BaseModel):
+    year: str | StrictInt | list[str | StrictInt] | None = None
+    type: str | list[str] | None = None
+    tag: str | None = None
+    knowledge: str | None = None
+    q: str | None = None
+
+    @field_validator("year")
+    @classmethod
+    def normalize_year(cls, value):
+        return str(value) if isinstance(value, int) else value
+
+
 @app.post("/api/v1/practice/daily")
-def daily(request: Request, body: dict):
+def daily(request: Request, body: DailyFilters):
     user = current_user(request)
-    assignment = assign_daily(
-        user,
-        {
-            k: v for k, v in body.items()
-            if k in ("year", "type", "tag", "knowledge", "q")
-        },
-    )
+    assignment = assign_daily(user, body.model_dump(exclude_none=True))
     p = problem_or_404(assignment["problem_id"])
     with read_store(store) as reader:
         if hasattr(reader, "prepare_problems"):
@@ -1104,14 +1151,33 @@ def submit_mock_paper(pid: str, body: MockSubmission, request: Request):
 
     if not allow("mock-submit:" + user["id"], 6, 60):
         raise HTTPException(429, "交卷过于频繁，请稍后再试。")
-    kinds = {item["id"]: item["type"] for item in paper["items"]}
+    items = {item["id"]: item for item in paper["items"]}
+    submitted = {answer.item_id: answer for answer in body.answers}
+    if len(submitted) != len(body.answers):
+        raise HTTPException(400, "同一道题只能提交一份作答。")
     answers = {}
-    for answer in body.answers:
+    for item_id, answer in submitted.items():
+        item = items.get(item_id)
+        if item is None:
+            raise HTTPException(400, "作答题目不属于本模拟卷。")
+        kind = item["type"]
         if answer.image_ids:
-            if kinds.get(answer.item_id) != "solution":
+            if kind != "solution":
                 raise HTTPException(400, "只有解答题可以上传作答图片。")
             validate_images(answer.image_ids, user, "submission")
-        answers[answer.item_id] = answer.model_dump(exclude={"item_id"})
+        if kind == "choice":
+            options = set(answer.options)
+            if not options:
+                continue
+            if not options.issubset(item["choice_options"]) or (
+                not item.get("multiple") and len(options) != 1
+            ):
+                raise HTTPException(400, "请选择有效选项。")
+        elif not (answer.text.strip() or answer.image_ids):
+            continue
+        answers[item_id] = answer.model_dump(exclude={"item_id"})
+    if not answers:
+        raise HTTPException(400, "请至少作答一题后再交卷。")
     mockexam.grade_answers(paper, answers, user, store)
     store.put("mock_papers", paper)
     return mock_payload(paper)

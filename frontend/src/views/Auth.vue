@@ -58,7 +58,8 @@ async function submit() {
         },
       );
       if (data.verification_required) {
-        message.value = "请检查邮箱，完成验证后回来登录。";
+        message.value =
+          "请查收验证邮件。如果邮箱已验证，可直接登录或重置密码。";
         return;
       }
       state.user = data.user;

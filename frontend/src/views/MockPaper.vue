@@ -93,10 +93,10 @@ const answeredCount = computed(
   () =>
     (paper.value?.items || []).filter((item) => {
       const answer = answerFor(item);
+      if (item.type === "choice") return answer.options.length > 0;
       return (
         !!answer.text.trim() ||
-        answer.options.length > 0 ||
-        answer.images.length > 0
+        (item.type === "solution" && answer.images.length > 0)
       );
     }).length,
 );
@@ -153,6 +153,7 @@ function removeImage(item: MockItem, id: string) {
 async function submit() {
   const current = paper.value;
   if (!current || busy.value || uploading.value || review.value) return;
+  if (!answeredCount.value) return;
   const unanswered = current.items.length - answeredCount.value;
   const message = unanswered
     ? `还有 ${unanswered} 题未作答，确定交卷？交卷后不能修改。`
@@ -266,12 +267,15 @@ function correctAnswer(item: MockItem) {
           </template>
         </p>
         <div class="editor-actions">
+          <span v-if="!answeredCount" class="small-text muted"
+            >请至少作答一题后再交卷。</span
+          >
           <span class="small-text muted"
             >自动判分：选择、填空；解答题由 AI 判分，不可用时转自评。</span
           >
           <button
             class="button primary"
-            :disabled="busy || !!uploading"
+            :disabled="busy || !!uploading || !answeredCount"
             @click="submit"
           >
             <ArrowRight :size="16" />{{ busy ? "判分中…" : "交卷" }}
@@ -526,7 +530,7 @@ function correctAnswer(item: MockItem) {
       <div v-if="!review" class="editor-actions mock-submit-bottom">
         <button
           class="button primary"
-          :disabled="busy || !!uploading"
+          :disabled="busy || !!uploading || !answeredCount"
           @click="submit"
         >
           <ArrowRight :size="16" />{{ busy ? "判分中…" : "交卷并查看解析" }}

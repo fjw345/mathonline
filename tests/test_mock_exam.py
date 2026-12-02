@@ -295,6 +295,38 @@ def test_mock_paper_endpoints_and_grading(bank, monkeypatch):
     listed = client.get("/api/v1/mock/papers").json()
     assert listed["total"] == 1
     assert listed["items"][0]["ai_items"] == 1
+    path = f"/api/v1/mock/papers/{paper['id']}"
+    choice = next(item for item in paper["items"] if item["type"] == "choice")
+    solution = next(item for item in paper["items"] if item["type"] == "solution")
+    empty_message = "请至少作答一题后再交卷。"
+    grading_calls = state["calls"]
+    for payload, detail in (
+        ({}, empty_message),
+        ({"answers": []}, empty_message),
+        ({"answers": [{"item_id": solution["id"], "text": "  \n "}]}, empty_message),
+        ({"answers": [{"item_id": choice["id"], "text": "只填文字"}]}, empty_message),
+        (
+            {"answers": [{"item_id": choice["id"], "options": ["?"]}]},
+            "请选择有效选项。",
+        ),
+        (
+            {"answers": [{"item_id": "其他试卷题目", "text": "作答"}]},
+            "作答题目不属于本模拟卷。",
+        ),
+        (
+            {"answers": [{"item_id": solution["id"]}] * 2},
+            "同一道题只能提交一份作答。",
+        ),
+    ):
+        rejected = client.put(path + "/submission", json=payload)
+        assert rejected.status_code == 400
+        assert rejected.json() == {"detail": detail}
+    assert state["calls"] == grading_calls
+    ready = client.get(path).json()
+    assert ready["status"] == "ready" and ready["submitted_at"] is None
+    assert all("answer_text" not in item for item in ready["items"])
+    assert client.get("/api/v1/me/analysis").json()["stats"]["mock"] == []
+
     answers = []
     for item in paper["items"]:
         if item["type"] == "choice":
