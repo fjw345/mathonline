@@ -610,19 +610,6 @@ button:focus-visible {
   font-weight: 600;
 }
 
-.env-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--signal-dim);
-  color: var(--accent-hover);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
 .topbar-right {
   display: flex;
   align-items: center;
@@ -2242,10 +2229,6 @@ dialog::backdrop {
 
   .page-btn {
     min-width: 44px;
-  }
-
-  .env-badge {
-    display: none;
   }
 }
 
