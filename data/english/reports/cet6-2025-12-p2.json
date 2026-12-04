@@ -42,7 +42,8 @@
     }
   },
   "overrides": [
-    "answers"
+    "answers",
+    "explanations"
   ],
   "parser": {
     "parts": [
