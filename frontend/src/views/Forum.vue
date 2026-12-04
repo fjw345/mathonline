@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ArrowRight, Clock3, MessagesSquare } from "lucide-vue-next";
+import { ArrowRight } from "lucide-vue-next";
 import { api, typeName } from "../api";
 import type { ForumPost } from "../types";
 import ImageGallery from "../components/ImageGallery.vue";
+import Pagination from "../components/Pagination.vue";
 
 const route = useRoute(),
   router = useRouter();
@@ -65,188 +66,94 @@ function turn(n: number) {
   router.push({ path: "/forum", query: n > 1 ? { page: n } : {} });
 }
 </script>
+
 <template>
-  <div class="forum-page">
-    <div class="page-heading">
-      <div>
-        <h1>论坛</h1>
-      </div>
-      <span class="chip"><MessagesSquare :size="16" />题解交流</span>
+  <div class="page-head">
+    <div>
+      <h1 class="page-title">论坛</h1>
+      <p class="page-sub">审核通过的题解都在这里，按发布时间倒序。</p>
     </div>
-    <div v-if="loading" class="loading-panel" role="status">加载中…</div>
-    <div v-else-if="error" class="empty-state" role="alert">
-      <p>{{ error }}</p>
-      <button class="button" @click="load">重试</button>
+    <div class="head-actions">
+      <RouterLink to="/" class="btn btn-secondary">去题库</RouterLink>
+      <RouterLink to="/practice" class="btn btn-primary"
+        >随机练习 <ArrowRight :size="16"
+      /></RouterLink>
     </div>
-    <template v-else>
-      <div class="forum-summary">
-        <span>共 {{ total }} 篇题解</span
-        ><span class="inline"><Clock3 :size="15" />按发布时间排序</span>
+  </div>
+
+  <div v-if="loading" class="loading-panel" role="status">加载中…</div>
+  <div v-else-if="error" class="empty-state" role="alert">
+    <span class="empty-mark" aria-hidden="true">!</span>
+    <h2 class="empty-title">论坛暂时无法加载</h2>
+    <p class="empty-copy">{{ error }}</p>
+    <button class="btn btn-primary" @click="load">重试</button>
+  </div>
+  <template v-else>
+    <div class="forum-summary">
+      <span>共 {{ total }} 篇已发布题解</span>
+      <span>按发布时间倒序 · 12 条 / 页</span>
+    </div>
+    <div v-if="!items.length" class="empty-state" style="margin-top: 20px">
+      <span class="empty-mark" aria-hidden="true">∅</span>
+      <h2 class="empty-title">暂无已发布题解</h2>
+      <p class="empty-copy">做对题目后可分享题解，审核通过后展示在这里。</p>
+      <RouterLink to="/" class="btn btn-primary"
+        >去做题 <ArrowRight :size="16"
+      /></RouterLink>
+    </div>
+    <article v-for="s in items" :key="s.id" class="forum-post">
+      <div class="forum-post-head">
+        <span class="avatar avatar-sm" aria-hidden="true">{{
+          s.author.slice(0, 1)
+        }}</span>
+        <span class="forum-author">{{ s.author }}</span>
+        <time class="forum-date" :datetime="s.created_at">{{
+          dateLabel(s.created_at)
+        }}</time>
       </div>
-      <div v-if="!items.length" class="empty-state">
-        <MessagesSquare :size="36" />
-        <h2>暂无已发布题解</h2>
-        <p>做对题目后可分享题解，审核通过后展示。</p>
-        <RouterLink to="/" class="button primary"
-          >去做题<ArrowRight :size="16"
+      <h2>
+        <RouterLink :to="target(s)">{{ s.problem.title }}</RouterLink>
+      </h2>
+      <div class="forum-tags">
+        <span class="tag tag-ghost">{{ typeName(s.problem.type) }}</span>
+        <span>{{ s.problem.year }} 年</span>
+        <span v-for="tag in s.problem.tags" :key="tag">#{{ tag }}</span>
+      </div>
+      <p
+        v-if="s.body"
+        class="forum-body preserve-text"
+        :class="{
+          'body-preview': hasLongBody(s.body) && !expanded.has(s.id),
+        }"
+      >
+        {{
+          expanded.has(s.id) || !hasLongBody(s.body)
+            ? s.body
+            : s.body.slice(0, 240) + "…"
+        }}
+      </p>
+      <button
+        v-if="hasLongBody(s.body)"
+        class="text-btn"
+        type="button"
+        :aria-expanded="expanded.has(s.id)"
+        @click="expanded.has(s.id) ? expanded.delete(s.id) : expanded.add(s.id)"
+      >
+        {{ expanded.has(s.id) ? "收起全文" : "展开全文" }}
+      </button>
+      <ImageGallery
+        v-if="s.images.length"
+        :images="s.images"
+        label="题解"
+        compact
+      />
+      <div class="forum-post-footer">
+        <span>题解</span>
+        <RouterLink :to="target(s)" class="btn btn-secondary btn-sm"
+          >查看与讨论 <ArrowRight :size="15"
         /></RouterLink>
       </div>
-      <article
-        v-for="s in items"
-        :key="s.id"
-        class="paper-card forum-post"
-        :aria-labelledby="'post-' + s.id"
-      >
-        <div class="forum-post-meta">
-          <div class="inline">
-            <span class="avatar small-avatar" aria-hidden="true">{{
-              s.author.slice(0, 1)
-            }}</span
-            ><strong>{{ s.author }}</strong>
-          </div>
-          <time :datetime="s.created_at">{{ dateLabel(s.created_at) }}</time>
-        </div>
-        <h2 :id="'post-' + s.id">
-          <RouterLink :to="target(s)">{{ s.problem.title }}</RouterLink>
-        </h2>
-        <div class="forum-tags">
-          <span class="chip neutral">{{ typeName(s.problem.type) }}</span
-          ><span>{{ s.problem.year }} 年</span
-          ><span v-for="tag in s.problem.tags" :key="tag">{{ tag }}</span>
-        </div>
-        <p
-          v-if="s.body"
-          class="preserve-text forum-body"
-          :class="{
-            'body-preview': hasLongBody(s.body) && !expanded.has(s.id),
-          }"
-        >
-          {{
-            expanded.has(s.id) || !hasLongBody(s.body)
-              ? s.body
-              : s.body.slice(0, 240) + "…"
-          }}
-        </p>
-        <button
-          v-if="hasLongBody(s.body)"
-          class="text-button"
-          :aria-expanded="expanded.has(s.id)"
-          @click="
-            expanded.has(s.id) ? expanded.delete(s.id) : expanded.add(s.id)
-          "
-        >
-          {{ expanded.has(s.id) ? "收起全文" : "展开全文" }}
-        </button>
-        <ImageGallery
-          v-if="s.images.length"
-          :images="s.images"
-          label="题解"
-          compact
-        />
-        <div class="forum-post-footer">
-          <span>题解</span
-          ><RouterLink :to="target(s)" class="button small"
-            >查看与讨论<ArrowRight :size="16"
-          /></RouterLink>
-        </div>
-      </article>
-      <nav v-if="total > 12" class="pagination" aria-label="论坛分页">
-        <button
-          class="button small"
-          :disabled="page === 1"
-          @click="turn(page - 1)"
-        >
-          上一页
-        </button>
-        <span aria-live="polite">{{ page }} / {{ pages }}</span>
-        <button
-          class="button small"
-          :disabled="page >= pages"
-          @click="turn(page + 1)"
-        >
-          下一页
-        </button>
-      </nav>
-    </template>
-  </div>
+    </article>
+    <Pagination :page="page" :pages="pages" @change="turn" />
+  </template>
 </template>
-<style scoped>
-.forum-page {
-  max-width: 960px;
-  margin: auto;
-}
-.page-heading p {
-  margin: 8px 0 0;
-  font-size: 14px;
-}
-.forum-summary,
-.forum-post-meta,
-.forum-post-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.forum-summary {
-  margin-bottom: 20px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.forum-post-meta time {
-  font-size: 12px;
-  color: var(--muted);
-}
-.forum-post h2 {
-  margin: 18px 0 10px;
-  overflow-wrap: anywhere;
-}
-.forum-post h2 a:hover {
-  color: var(--green);
-  text-decoration: underline;
-}
-.forum-tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 20px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.forum-body {
-  overflow-wrap: anywhere;
-  margin-bottom: 16px;
-}
-.forum-body.body-preview {
-  display: -webkit-box;
-  -webkit-line-clamp: 6;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.forum-post-footer {
-  padding-top: 16px;
-  margin-top: 20px;
-  border-top: 1px solid var(--line);
-}
-.forum-post-footer > span {
-  color: var(--muted);
-  font-size: 12px;
-}
-.forum-post .button,
-.pagination .button,
-.forum-post .text-button {
-  min-height: 44px;
-}
-@media (max-width: 640px) {
-  .forum-post-meta {
-    align-items: flex-start;
-  }
-  .forum-post-meta time {
-    font-size: 11px;
-  }
-  .forum-summary {
-    font-size: 12px;
-  }
-}
-</style>

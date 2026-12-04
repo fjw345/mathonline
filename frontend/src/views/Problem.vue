@@ -2,25 +2,22 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
-  ArrowLeft,
   ArrowRight,
   Heart,
   Upload,
-  Eye,
   Check,
   X,
-  Shuffle,
-  Sun,
   Send,
   MessageSquare,
   CircleCheckBig,
   CircleX,
-  PanelRightOpen,
   PanelRightClose,
+  PanelRightOpen,
   Pencil,
   CircleHelp,
   LockKeyhole,
   Sparkles,
+  Sun,
 } from "lucide-vue-next";
 import {
   api,
@@ -57,6 +54,8 @@ import {
   writePracticeDraft,
   type PracticeDraft,
 } from "../practiceDraft";
+import { askConfirm } from "../ui";
+
 const route = useRoute(),
   router = useRouter();
 const problem = ref<Problem>();
@@ -128,7 +127,7 @@ const selfAssessment = computed(() => {
   const p = problem.value?.progress;
   if (!p || p.outdated) return undefined;
   if (p.result === "pending")
-    return { heading: "自检结果", hint: "核对后选择对错。" };
+    return { heading: "自检结果", hint: "核对参考答案后选择对错。" };
   if (aiGrading.value)
     return { heading: "自检修正", hint: "可把 AI 判分改判为对或错。" };
   return undefined;
@@ -184,6 +183,46 @@ const resultFeedback = computed(() => {
         : "已加入错题，可对照参考答案复习。",
   };
 });
+const progressLabel = computed(() => {
+  const p = problem.value?.progress;
+  if (!p) return "未作答";
+  if (p.outdated) return "题目已更新";
+  return statusName(p.result);
+});
+const lastAtLabel = computed(() => {
+  const value = problem.value?.progress?.last_at;
+  if (!value) return "—";
+  return formatTime(value);
+});
+const daily = computed(() => route.path === "/daily"),
+  random = computed(() => route.path === "/practice");
+const filtersPending = computed(
+  () =>
+    random.value &&
+    practiceFilterQuery(selectedFilters.value).toString() !==
+      filterQuery().toString(),
+);
+const modeTitle = computed(() =>
+  daily.value ? "每日一题" : random.value ? "随机练习" : "题目详情",
+);
+const modeSub = computed(() =>
+  daily.value
+    ? "每天一道题，提交并完成核对后打卡。"
+    : random.value
+      ? "从当前筛选里抽一道，换题不换路由。"
+      : "提交作答或点「不会」后解锁参考答案。",
+);
+function formatTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(
+    date.getDate(),
+  )} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function filterQuery() {
+  return practiceFilterQuery(readPracticeFilters(route.query));
+}
 const gradedRevisions = new Set<string>();
 let gradeToken = 0;
 let sequence = 0;
@@ -200,17 +239,6 @@ const draftOutdated = computed(
     draftVersion.value !== undefined &&
     draftVersion.value !== problem.value?.version,
 );
-const daily = computed(() => route.path === "/daily"),
-  random = computed(() => route.path === "/practice");
-const filtersPending = computed(
-  () =>
-    random.value &&
-    practiceFilterQuery(selectedFilters.value).toString() !==
-      filterQuery().toString(),
-);
-function filterQuery() {
-  return practiceFilterQuery(readPracticeFilters(route.query));
-}
 function saveDraft() {
   if (!draftContext || !problem.value) return;
   writePracticeDraft(draftContext.key, {
@@ -430,6 +458,19 @@ function hydrate(p: Problem) {
   images.value = [...(p.progress?.images || [])];
   options.value = p.type === "choice" ? p.progress?.text.split(", ") || [] : [];
 }
+function toggleOption(option: string) {
+  if (!problem.value) return;
+  if (problem.value.multiple) {
+    options.value = options.value.includes(option)
+      ? options.value.filter((value) => value !== option)
+      : [...options.value, option];
+  } else {
+    options.value = [option];
+  }
+}
+function optionDetail(option: string) {
+  return option.length > 2 ? option : "";
+}
 async function revealReview() {
   await nextTick();
   const bounds = reviewArea.value?.getBoundingClientRect();
@@ -486,11 +527,27 @@ async function toggleAnswer() {
   }
   await action(showAnswer);
 }
+async function openReference() {
+  if (!answerUnlocked.value) return;
+  if (answerOpen.value) {
+    reviewArea.value?.scrollIntoView({ block: "start" });
+    return;
+  }
+  if (answer.value) answerOpen.value = true;
+  else await action(showAnswer);
+}
 async function giveUp() {
   if (!state.user) {
     login();
     return;
   }
+  const ok = await askConfirm({
+    title: "这题不会？",
+    body: "会直接解锁参考答案并加入错题清单；不产生待核对或错误判分，也不打卡。",
+    confirmLabel: "解锁答案",
+    danger: true,
+  });
+  if (!ok) return;
   await action(async () => {
     const seq = sequence;
     const p = problem.value!;
@@ -838,1129 +895,904 @@ async function comment(s: Solution) {
   });
 }
 </script>
+
 <template>
-  <div class="practice-page">
-    <RouterLink to="/" class="back-link"
-      ><ArrowLeft :size="16" />返回题库</RouterLink
-    >
-    <div class="page-heading">
-      <div>
-        <h1>
-          {{ daily ? "每日一题" : random ? "随机练习" : "题目详情" }}
-        </h1>
-      </div>
-      <span v-if="daily" class="chip"
-        ><Sun :size="15" />{{ state.health.date }}</span
-      ><button
+  <div class="problem-head">
+    <div>
+      <RouterLink to="/" class="back-link">← 题库</RouterLink>
+      <h1>{{ modeTitle }}</h1>
+      <p class="page-sub">{{ modeSub }}</p>
+    </div>
+    <div class="head-actions">
+      <button
         v-if="random && problem"
-        class="button"
+        class="btn btn-secondary"
         :disabled="busy || loading || filtersPending"
         @click="next"
       >
-        <ArrowRight :size="17" />下一题
+        下一题 <ArrowRight :size="16" />
       </button>
-    </div>
-    <PracticeFilterForm
-      v-if="daily || random"
-      v-model="selectedFilters"
-      :daily="daily"
-      :busy="busy || loading"
-      :locked="daily && !!assignment"
-      :opened="!!problem"
-      :pending="filtersPending"
-      @apply="applyFilters"
-    />
-    <div v-if="loading" class="loading-panel" role="status">加载中…</div>
-    <div v-else-if="error" class="empty-state">
-      <h2>题目暂时无法打开</h2>
-      <p>{{ error }}</p>
-      <button
-        class="button"
-        @click="daily && dailyAttempted ? openDaily() : load()"
+      <RouterLink
+        v-else-if="daily"
+        to="/me?tab=analysis"
+        class="btn btn-secondary"
+        >查看学情</RouterLink
       >
-        重新加载
-      </button>
+      <RouterLink v-else to="/me?tab=mistakes" class="btn btn-secondary"
+        >错题本</RouterLink
+      >
+      <RouterLink to="/" class="btn btn-ghost">返回题库</RouterLink>
     </div>
-    <div v-else-if="daily && !state.user" class="empty-state">
-      <Sun :size="36" />
-      <h2>请先登录</h2>
-      <p>登录后打开今日题目，提交并完成自检后打卡。</p>
-      <button class="button" @click="login">
-        登录<ArrowRight :size="16" />
-      </button>
-    </div>
-    <div v-else-if="daily && !problem" class="empty-state daily-ready">
-      <Sun :size="36" />
-      <h2>{{ assignment ? "今日题目已分配" : "尚未打开今日题目" }}</h2>
-      <p>
+  </div>
+
+  <PracticeFilterForm
+    v-if="daily || random"
+    v-model="selectedFilters"
+    :daily="daily"
+    :busy="busy || loading"
+    :locked="daily && !!assignment"
+    :opened="!!problem"
+    :pending="filtersPending"
+    @apply="applyFilters"
+  />
+
+  <div v-if="loading" class="loading-panel" role="status">加载中…</div>
+  <div v-else-if="error" class="empty-state" role="alert">
+    <span class="empty-mark" aria-hidden="true">!</span>
+    <h2 class="empty-title">题目暂时无法打开</h2>
+    <p class="empty-copy">{{ error }}</p>
+    <button
+      class="btn btn-primary"
+      type="button"
+      @click="daily && dailyAttempted ? openDaily() : load()"
+    >
+      重新加载
+    </button>
+  </div>
+  <div v-else-if="daily && !state.user" class="empty-state">
+    <span class="empty-mark" aria-hidden="true"><Sun :size="22" /></span>
+    <h2 class="empty-title">每日一题需要登录</h2>
+    <p class="empty-copy">登录后才会分配今天的题目，并记录打卡与作答。</p>
+    <button class="btn btn-primary" type="button" @click="login">
+      登录 / 注册 <ArrowRight :size="16" />
+    </button>
+  </div>
+  <div v-else-if="daily && !problem" class="empty-state">
+    <span class="empty-mark" aria-hidden="true">◷</span>
+    <h2 class="empty-title">
+      {{ assignment ? "今日题目已分配，还没有打开" : "尚未打开今日题目" }}
+    </h2>
+    <p class="empty-copy">
+      {{
+        assignment
+          ? "打开后题目固定，完成核对即可打卡。"
+          : "先选取范围，打开后今天不再更换。"
+      }}
+    </p>
+    <button class="btn btn-primary" type="button" @click="openDaily">
+      {{ assignment ? "继续今日题目" : "打开今日题目" }}
+    </button>
+  </div>
+
+  <template v-else-if="problem">
+    <div
+      v-if="assignment"
+      class="daily-banner"
+      :class="{ 'is-done': assignment.completed_at }"
+    >
+      <Sun :size="18" aria-hidden="true" />
+      <span>
+        <strong>{{
+          assignment.completed_at ? "今日已打卡" : "今日题目已打开"
+        }}</strong>
+        ·
         {{
-          assignment
-            ? "点击“继续今日题目”。"
-            : "选择筛选条件，点击“打开今日题目”。"
+          assignment.completed_at
+            ? `累计打卡 ${state.stats.checkins} 天`
+            : "提交并完成核对后打卡"
         }}
-      </p>
+      </span>
+      <Check v-if="assignment.completed_at" :size="18" aria-hidden="true" />
     </div>
-    <template v-else-if="problem"
-      ><div v-if="assignment" class="daily-banner">
-        <Sun :size="20" /><span>{{
-          assignment.completed_at ? "今日已打卡" : "提交并完成自检后打卡"
-        }}</span
-        ><Check v-if="assignment.completed_at" :size="20" />
-      </div>
-      <div class="practice-layout">
-        <div class="practice-main">
-          <section class="paper-card">
-            <div class="paper-heading">
-              <div class="inline">
-                <span class="chip">{{ typeName(problem.type) }}</span
-                ><span class="muted small-text"
-                  >{{ problem.subject }} · {{ problem.group_name }}</span
-                >
-              </div>
-              <button
-                class="icon-button"
-                :class="{ liked: problem.liked }"
-                :disabled="busy"
-                :aria-label="problem.liked ? '取消喜欢题目' : '喜欢题目'"
-                @click="likeProblem"
-              >
-                <Heart
-                  :size="20"
-                  :fill="problem.liked ? 'currentColor' : 'none'"
-                />
-              </button>
-            </div>
-            <h2>{{ problem.title }}</h2>
-            <div
-              v-if="problem.knowledge_points.length"
-              class="knowledge-row"
-              aria-label="本题考查的知识点"
+
+    <div class="problem-layout">
+      <div class="problem-main">
+        <section class="paper-card problem-paper">
+          <div class="problem-card-head">
+            <span class="tag tag-ghost"
+              >{{ typeName(problem.type)
+              }}{{ problem.multiple ? " · 多选" : "" }}</span
             >
-              <span
-                v-for="item in problem.knowledge_points"
-                :key="item.code"
-                class="knowledge-chip"
-                >{{ item.name }}</span
-              >
-            </div>
-            <div class="tag-row">
-              <span v-for="tag in problem.tags" :key="tag">{{ tag }}</span>
-            </div>
-            <div class="question-canvas">
-              <MarkdownContent
-                v-if="problem.question_text"
-                :source="problem.question_text"
+            <span class="tag tag-ghost">{{ problem.subject }}</span>
+            <span class="tag tag-ghost">{{ problem.year }}</span>
+            <button
+              class="like-btn"
+              :class="{ 'is-active': problem.liked }"
+              type="button"
+              :disabled="busy"
+              :aria-pressed="problem.liked"
+              :aria-label="problem.liked ? '取消收藏题目' : '收藏题目'"
+              @click="likeProblem"
+            >
+              <Heart
+                :size="15"
+                :fill="problem.liked ? 'currentColor' : 'none'"
               />
-              <p v-if="problem.question_text" class="text-source-note">
-                题面文字由自动识别生成；如公式与题意不符，请反馈。
-              </p>
-              <div v-else class="empty-state">本题文字版整理中</div>
+              {{ problem.liked ? "已收藏" : "收藏" }}
+            </button>
+          </div>
+          <h2 class="problem-title">{{ problem.title }}</h2>
+          <p class="problem-sub">
+            {{ problem.group_name }} · 版本 v{{ problem.version }}
+          </p>
+          <div
+            v-if="problem.knowledge_points.length"
+            class="knowledge-row"
+            aria-label="本题考查的知识点"
+          >
+            <span
+              v-for="item in problem.knowledge_points"
+              :key="item.code"
+              class="knowledge-chip"
+              >{{ item.name }}</span
+            >
+          </div>
+          <div v-if="problem.tags.length" class="tag-row">
+            <span v-for="tag in problem.tags" :key="tag">#{{ tag }}</span>
+          </div>
+          <div class="question-canvas">
+            <MarkdownContent
+              v-if="problem.question_text"
+              :source="problem.question_text"
+            />
+            <p v-if="problem.question_text" class="text-source-note">
+              题面文字由自动识别生成；如公式与题意不符，请在下方反馈。
+            </p>
+            <div v-else class="empty-state">
+              <p class="empty-copy">本题文字版整理中，可先看原图。</p>
             </div>
-            <div class="source-note">
-              来源：{{ problem.source?.name || "暂未提供"
-              }}<span>版本 {{ problem.version }}</span>
-            </div>
-            <div class="problem-feedback">
+          </div>
+          <div class="problem-feedback">
+            <button
+              class="text-btn"
+              type="button"
+              :disabled="busy"
+              :aria-expanded="feedbackOpen"
+              aria-controls="feedback-form"
+              @click="openFeedback"
+            >
+              题目有误？反馈
+            </button>
+            <span
+              v-if="problem.source?.name"
+              class="text-source-note"
+              style="margin: 0"
+              >来源：{{ problem.source.name }}</span
+            >
+          </div>
+          <form
+            v-if="feedbackOpen"
+            id="feedback-form"
+            class="feedback-form"
+            @submit.prevent="sendFeedback"
+          >
+            <label class="field"
+              >问题类型<select
+                v-model="feedbackKind"
+                class="select"
+                aria-label="问题类型"
+              >
+                <option value="incomplete">题目不完整</option>
+                <option value="answer_mismatch">答案不匹配</option>
+                <option value="other">其他问题</option>
+              </select></label
+            >
+            <label class="field"
+              >问题说明<textarea
+                v-model="feedbackDetail"
+                class="textarea"
+                rows="3"
+                maxlength="2000"
+                :required="feedbackKind === 'other'"
+                placeholder="如缺少哪一部分，或答案哪里不匹配"
+              ></textarea>
+            </label>
+            <div class="editor-actions">
               <button
-                class="text-button"
+                type="button"
+                class="btn btn-ghost"
                 :disabled="busy"
-                :aria-expanded="feedbackOpen"
-                aria-controls="feedback-form"
-                @click="openFeedback"
+                @click="feedbackOpen = false"
               >
-                反馈问题
+                取消
               </button>
-              <form
-                v-if="feedbackOpen"
-                id="feedback-form"
-                class="feedback-form"
-                @submit.prevent="sendFeedback"
+              <button class="btn btn-primary" :disabled="busy">
+                {{ busy ? "提交中…" : "提交反馈" }}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section
+          ref="reviewArea"
+          class="review-workspace"
+          aria-label="作答与参考答案对照"
+        >
+          <div class="review-toolbar">
+            <h2>作答对照</h2>
+            <button
+              ref="answerToggle"
+              class="btn btn-secondary btn-sm"
+              type="button"
+              :disabled="busy || !answerUnlocked"
+              :aria-expanded="answerOpen"
+              aria-controls="reference-panel"
+              @click="toggleAnswer"
+            >
+              <LockKeyhole v-if="!answerUnlocked" :size="16" />
+              <PanelRightClose v-else-if="answerOpen" :size="16" />
+              <PanelRightOpen v-else :size="16" />
+              {{
+                !answerUnlocked
+                  ? "参考答案待解锁"
+                  : answerOpen
+                    ? "收起参考答案"
+                    : "显示参考答案"
+              }}
+            </button>
+          </div>
+          <p v-if="!answerUnlocked" class="answer-lock-note">
+            提交作答或点击「不会」后可查看参考答案。
+          </p>
+          <div
+            class="review-columns"
+            :class="{ 'has-reference': answerOpen && answer }"
+          >
+            <section
+              class="paper-card answer-editor"
+              aria-labelledby="my-answer-heading"
+            >
+              <div class="section-heading compact">
+                <h2 id="my-answer-heading">我的作答</h2>
+                <span class="tag tag-ghost">{{
+                  problem.type === "choice" ? "自动判分" : "提交后核对"
+                }}</span>
+              </div>
+              <div
+                v-if="resultFeedback"
+                :key="`${problem.id}:${problem.progress?.revision}:${resultFeedback.title}`"
+                class="result-feedback"
+                :class="resultFeedback.kind"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
               >
-                <label class="field"
-                  >问题类型<select v-model="feedbackKind">
-                    <option value="incomplete">题目不完整</option>
-                    <option value="answer_mismatch">答案不匹配</option>
-                    <option value="other">其他问题</option>
-                  </select></label
+                <component
+                  :is="resultFeedback.icon"
+                  :size="26"
+                  aria-hidden="true"
+                />
+                <div>
+                  <strong>{{ resultFeedback.title }}</strong>
+                  <p>{{ resultFeedback.detail }}</p>
+                </div>
+              </div>
+              <p v-if="problem.progress?.outdated" class="form-warning">
+                题目或答案已更新，原记录保留。请重新作答并核对。
+              </p>
+              <p v-else-if="draftOutdated" class="form-warning">
+                题目已更新，草稿保留。请核对后提交。
+              </p>
+              <div
+                v-if="previewSubmission && problem.progress"
+                class="submission-preview"
+              >
+                <div class="submission-preview-heading">
+                  <span class="small-text muted"
+                    >已提交的作答 · 仅自己可见</span
+                  >
+                  <button
+                    class="btn btn-secondary btn-sm"
+                    :disabled="busy"
+                    @click="editSubmission"
+                  >
+                    <Pencil :size="15" />编辑作答
+                  </button>
+                </div>
+                <p
+                  v-if="problem.progress.text"
+                  class="preserve-text submitted-text"
                 >
-                <label class="field"
-                  >问题说明<textarea
-                    v-model="feedbackDetail"
-                    maxlength="2000"
-                    rows="3"
-                    :required="feedbackKind === 'other'"
-                    placeholder="如缺少哪一部分，或答案哪里不匹配"
-                  ></textarea>
-                </label>
+                  {{ problem.type === "choice" ? "我的选项：" : ""
+                  }}{{ problem.progress.text }}
+                </p>
+                <ImageGallery
+                  :images="problem.progress.images"
+                  label="我的作答"
+                />
                 <div class="editor-actions">
                   <button
+                    class="btn btn-primary"
+                    :disabled="busy || !answerUnlocked"
+                    @click="openReference"
+                  >
+                    查看参考答案 <ArrowRight :size="16" />
+                  </button>
+                </div>
+              </div>
+              <template v-else>
+                <p
+                  v-if="problem.progress && !problem.progress.outdated"
+                  class="small-text muted"
+                  style="margin-top: 12px"
+                >
+                  修改后请重新提交；上方显示上次结果。
+                </p>
+                <div
+                  v-if="problem.type === 'choice'"
+                  class="option-list"
+                  role="group"
+                  aria-label="选项"
+                  style="margin-top: 14px"
+                >
+                  <button
+                    v-for="option in problem.choice_options"
+                    :key="option"
                     type="button"
-                    class="button"
-                    :disabled="busy"
-                    @click="feedbackOpen = false"
+                    class="option"
+                    :class="{ 'is-selected': options.includes(option) }"
+                    :aria-pressed="options.includes(option)"
+                    :aria-label="`选项 ${option}`"
+                    @click="toggleOption(option)"
                   >
-                    取消
+                    <span class="option-key">{{ option }}</span>
+                    <span class="option-text">{{ optionDetail(option) }}</span>
+                    <span class="option-mark" aria-hidden="true"
+                      ><Check :size="15"
+                    /></span>
                   </button>
-                  <button class="button primary" :disabled="busy">
-                    {{ busy ? "提交中…" : "提交反馈" }}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </section>
-          <section
-            ref="reviewArea"
-            class="review-workspace"
-            aria-label="作答与参考答案对照"
-          >
-            <div class="review-toolbar">
-              <h2>作答对照</h2>
-              <button
-                ref="answerToggle"
-                class="button answer-toggle"
-                :disabled="busy || !answerUnlocked"
-                :aria-expanded="answerOpen"
-                aria-controls="reference-panel"
-                @click="toggleAnswer"
-              >
-                <LockKeyhole v-if="!answerUnlocked" :size="18" />
-                <PanelRightClose v-else-if="answerOpen" :size="18" />
-                <PanelRightOpen v-else :size="18" />
-                {{
-                  !answerUnlocked
-                    ? "参考答案待解锁"
-                    : answerOpen
-                      ? "收起参考答案"
-                      : "显示参考答案"
-                }}
-              </button>
-            </div>
-            <p v-if="!answerUnlocked" class="answer-lock-note">
-              提交作答或点击“不会”后可查看参考答案。
-            </p>
-            <div
-              class="review-columns"
-              :class="{ 'has-reference': answerOpen && answer }"
-            >
-              <section
-                class="paper-card answer-editor"
-                aria-labelledby="my-answer-heading"
-              >
-                <div class="section-heading compact">
-                  <h2 id="my-answer-heading">我的作答</h2>
-                  <span class="chip neutral">{{
-                    problem.type === "choice" ? "自动判分" : "自检"
-                  }}</span>
-                </div>
-                <div
-                  v-if="resultFeedback"
-                  :key="`${problem.id}:${problem.progress?.revision}:${resultFeedback.title}`"
-                  class="result-feedback"
-                  :class="resultFeedback.kind"
-                  role="status"
-                  aria-live="polite"
-                  aria-atomic="true"
-                >
-                  <component
-                    :is="resultFeedback.icon"
-                    :size="32"
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <strong>{{ resultFeedback.title }}</strong>
-                    <p>{{ resultFeedback.detail }}</p>
-                  </div>
-                </div>
-                <p v-if="problem.progress?.outdated" class="form-warning">
-                  题目或答案已更新，原记录保留。请重新作答并核对。
-                </p>
-                <p v-else-if="draftOutdated" class="form-warning">
-                  题目已更新，草稿保留。请核对后提交。
-                </p>
-                <div
-                  v-if="previewSubmission && problem.progress"
-                  class="submission-preview"
-                >
-                  <div class="submission-preview-heading">
-                    <span class="small-text muted"
-                      >已提交的作答 · 仅自己可见</span
-                    >
-                    <button
-                      class="button small"
-                      :disabled="busy"
-                      @click="editSubmission"
-                    >
-                      <Pencil :size="16" />编辑作答
-                    </button>
-                  </div>
-                  <p
-                    v-if="problem.progress.text"
-                    class="preserve-text submitted-text"
-                  >
-                    {{ problem.type === "choice" ? "我的选项：" : ""
-                    }}{{ problem.progress.text }}
-                  </p>
-                  <ImageGallery
-                    :images="problem.progress.images"
-                    label="我的作答"
-                  />
                 </div>
                 <template v-else>
-                  <p
-                    v-if="problem.progress && !problem.progress.outdated"
-                    class="small-text muted"
+                  <label
+                    for="submission"
+                    class="field-label"
+                    style="display: block; margin-top: 14px"
+                    >填写答案或上传解题过程</label
                   >
-                    修改后请重新提交；上方显示上次结果。
-                  </p>
-                  <div v-if="problem.type === 'choice'" class="option-list">
-                    <label
-                      v-for="option in problem.choice_options"
-                      :key="option"
-                      ><input
-                        :checked="options.includes(option)"
-                        :type="problem.multiple ? 'checkbox' : 'radio'"
-                        :value="option"
-                        :name="problem.multiple ? undefined : 'choice'"
-                        @change="
-                          problem.multiple
-                            ? (options = options.includes(option)
-                                ? options.filter((o) => o !== option)
-                                : [...options, option])
-                            : (options = [option])
-                        "
-                      /><span>{{ option }}</span></label
-                    >
-                  </div>
-                  <template v-else
-                    ><label for="submission" class="small-text muted"
-                      >填写答案或上传解题过程</label
-                    ><textarea
-                      id="submission"
-                      v-model="text"
-                      rows="5"
-                      maxlength="20000"
-                      placeholder="输入答案或解题过程"
-                    ></textarea>
-                    <ImageGallery
-                      v-if="images.length"
-                      :images="images"
-                      label="我的作答"
-                      compact
-                      removable
-                      :disabled="busy"
-                      @remove="
-                        (id) => (images = images.filter((img) => img.id !== id))
-                      "
-                    />
-                  </template>
-                  <div class="editor-actions">
-                    <label
-                      v-if="problem.type !== 'choice'"
-                      class="button upload-label"
-                      :class="{ disabled: busy || !state.user }"
-                      ><Upload :size="16" />上传图片<input
-                        type="file"
-                        multiple
-                        accept="image/jpeg,image/png,image/webp"
-                        :disabled="busy || !state.user"
-                        @change="files($event, 'submission')"
-                    /></label>
-                    <div class="submission-buttons">
-                      <button class="button" :disabled="busy" @click="giveUp">
-                        <CircleHelp :size="16" />不会
-                      </button>
-                      <button
-                        class="button primary"
-                        :disabled="busy"
-                        @click="submit"
-                      >
-                        {{
-                          busy
-                            ? "处理中…"
-                            : !state.user
-                              ? "登录后提交"
-                              : problem.progress
-                                ? "重新提交作答"
-                                : "提交作答"
-                        }}<ArrowRight :size="16" />
-                      </button>
-                    </div>
-                  </div>
-                  <small class="muted"
-                    >作答仅自己可见。{{
-                      problem.type === "choice"
-                        ? "提交后自动判分。"
-                        : "最多 5 张图片；重新提交后需再次核对。"
-                    }}</small
-                  >
-                </template>
-              </section>
-              <aside
-                v-if="answerOpen && answer"
-                id="reference-panel"
-                class="paper-card reference-panel"
-                aria-labelledby="reference-title"
-              >
-                <div class="reference-panel-heading">
-                  <div class="inline">
-                    <Eye :size="19" />
-                    <h2 id="reference-title">参考答案</h2>
-                  </div>
-                  <button
-                    class="icon-button"
+                  <textarea
+                    id="submission"
+                    v-model="text"
+                    class="textarea answer-textarea"
+                    rows="5"
+                    maxlength="20000"
+                    placeholder="输入答案或解题过程"
+                  ></textarea>
+                  <ImageGallery
+                    v-if="images.length"
+                    :images="images"
+                    label="我的作答"
+                    compact
+                    removable
                     :disabled="busy"
-                    aria-label="收起参考答案右栏"
-                    @click="closeAnswer"
+                    @remove="
+                      (id) => (images = images.filter((img) => img.id !== id))
+                    "
+                  />
+                </template>
+                <div class="editor-actions">
+                  <label
+                    v-if="problem.type !== 'choice'"
+                    class="btn btn-secondary upload-label"
+                    :class="{ disabled: busy || !state.user }"
+                    ><Upload :size="16" />上传图片<input
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      :disabled="busy || !state.user"
+                      @change="files($event, 'submission')"
+                  /></label>
+                  <div class="filter-actions">
+                    <button
+                      class="btn btn-ghost"
+                      type="button"
+                      :disabled="busy"
+                      @click="giveUp"
+                    >
+                      <CircleHelp :size="16" />不会
+                    </button>
+                    <button
+                      class="btn btn-primary"
+                      type="button"
+                      :disabled="busy"
+                      @click="submit"
+                    >
+                      {{
+                        busy
+                          ? "处理中…"
+                          : !state.user
+                            ? "登录后提交"
+                            : problem.progress
+                              ? "重新提交作答"
+                              : "提交作答"
+                      }}<ArrowRight :size="16" />
+                    </button>
+                  </div>
+                </div>
+                <p class="text-source-note">
+                  作答仅自己可见。{{
+                    problem.type === "choice"
+                      ? "提交后自动判分。"
+                      : "最多 5 张图片；提交后需选择 AI 判题或自己核对。"
+                  }}
+                </p>
+              </template>
+            </section>
+
+            <aside
+              v-if="answerOpen && answer"
+              id="reference-panel"
+              class="paper-card reference-panel"
+              aria-labelledby="reference-title"
+            >
+              <div class="review-toolbar">
+                <div class="inline">
+                  <h2 id="reference-title">参考答案</h2>
+                  <span class="tag tag-cyan">已解锁</span>
+                </div>
+                <button
+                  class="icon-btn"
+                  type="button"
+                  :disabled="busy"
+                  aria-label="收起参考答案"
+                  @click="closeAnswer"
+                >
+                  <PanelRightClose :size="18" />
+                </button>
+              </div>
+              <div
+                class="reference-body"
+                tabindex="0"
+                role="region"
+                aria-label="参考答案"
+                style="margin-top: 14px"
+              >
+                <p class="small-text muted">
+                  {{ answer.provenance.replace(/；?具体发布来源待核实/g, "") }}
+                </p>
+                <p v-if="answer.correct_options.length" class="answer-choice">
+                  正确选项：{{ answer.correct_options.join("、") }}
+                </p>
+                <div v-if="answer.text" class="answer-content">
+                  <MarkdownContent :source="answer.text" />
+                </div>
+                <p v-if="answer.text" class="text-source-note">
+                  答案文字由自动识别生成；如有疑问请反馈。
+                </p>
+                <p v-else class="answer-lock-note">暂无文字答案。</p>
+              </div>
+              <section
+                v-if="needsGradingChoice"
+                class="ai-decision"
+                aria-label="选择核对方式"
+              >
+                <h3>是否使用 AI 判题？</h3>
+                <p>
+                  参考答案已提供。选择 AI 判题才会发送本次作答；也可自行核对。
+                </p>
+                <p v-if="aiGradingError" class="form-warning" role="status">
+                  {{ aiGradingError }}
+                </p>
+                <div class="decision-actions">
+                  <button
+                    class="btn btn-primary btn-sm"
+                    type="button"
+                    :disabled="busy || aiGradingBusy"
+                    @click="requestAiGrade"
                   >
-                    <PanelRightClose :size="20" />
+                    <Sparkles :size="15" />{{
+                      aiGradingBusy
+                        ? "AI 判题中…"
+                        : aiGradingError
+                          ? "重试 AI 判题"
+                          : "AI 判题"
+                    }}
+                  </button>
+                  <button
+                    class="btn btn-secondary btn-sm"
+                    type="button"
+                    :disabled="busy || aiGradingBusy"
+                    @click="aiDecision = 'self'"
+                  >
+                    自己核对
                   </button>
                 </div>
-                <div
-                  class="reference-body"
-                  tabindex="0"
-                  role="region"
-                  aria-label="参考答案"
-                >
-                  <p class="small-text muted">
-                    {{
-                      answer.provenance.replace(/；?具体发布来源待核实/g, "")
-                    }}
-                  </p>
-                  <p v-if="answer.correct_options.length" class="answer-choice">
-                    正确选项：{{ answer.correct_options.join("、") }}
-                  </p>
-                  <MarkdownContent v-if="answer.text" :source="answer.text" />
-                  <p v-if="answer.text" class="text-source-note">
-                    答案文字由自动识别生成；如有疑问请反馈。
-                  </p>
-                  <div v-else class="empty-state">暂无文字答案</div>
+              </section>
+              <section
+                v-if="aiPanel"
+                class="ai-grading"
+                aria-labelledby="ai-grading-title"
+              >
+                <div class="ai-grading-heading">
+                  <Sparkles :size="17" aria-hidden="true" />
+                  <h3 id="ai-grading-title">AI 核对结果</h3>
+                  <span class="ai-score">{{ aiPanel.score }}</span>
                 </div>
-                <section
-                  v-if="needsGradingChoice"
-                  class="ai-grading"
-                  aria-label="选择核对方式"
-                >
-                  <h3>是否使用 AI 判题？</h3>
-                  <p class="small-text muted">
-                    参考答案已提供。选择 AI 判题才会发送本次作答；也可自行核对。
-                  </p>
-                  <p v-if="aiGradingError" class="form-warning" role="status">
-                    {{ aiGradingError }}
-                  </p>
-                  <div class="inline">
-                    <button
-                      class="button"
-                      :disabled="busy || aiGradingBusy"
-                      @click="requestAiGrade"
-                    >
-                      <Sparkles :size="16" />{{
-                        aiGradingBusy
-                          ? "AI 判题中…"
-                          : aiGradingError
-                            ? "重试 AI 判题"
-                            : "AI 判题"
-                      }}
-                    </button>
-                    <button
-                      class="text-button"
-                      :disabled="busy || aiGradingBusy"
-                      @click="aiDecision = 'self'"
-                    >
-                      自己核对
-                    </button>
-                  </div>
-                </section>
-                <section
-                  v-if="aiPanel"
-                  class="ai-grading"
-                  aria-labelledby="ai-grading-title"
-                >
-                  <div class="ai-grading-heading">
-                    <Sparkles :size="18" aria-hidden="true" />
-                    <h3 id="ai-grading-title">AI 核对结果</h3>
-                    <span class="ai-score">{{ aiPanel.score }}</span>
-                  </div>
-                  <p v-if="aiPanel.overridden" class="ai-grading-note">
-                    AI 原始判分：{{ aiPanel.original }}（已被你修改）
-                  </p>
-                  <div v-if="aiPanel.transcript" class="ai-transcript">
-                    <h4>图片作答转写</h4>
-                    <MarkdownContent
-                      class="ai-transcript-content"
-                      :source="aiPanel.transcript"
-                    />
-                    <small class="muted"
-                      >转写由视觉模型识别，仅自己可见；如识别有误，可用下方“自检修正”改判。</small
-                    >
-                  </div>
-                  <ul v-if="aiPanel.points.length" class="ai-points">
-                    <li
-                      v-for="(item, index) in aiPanel.points"
-                      :key="index"
-                      class="ai-point"
-                      :class="item.hit ? 'hit' : 'miss'"
-                    >
-                      <span class="ai-point-mark" aria-hidden="true">
-                        <Check v-if="item.hit" :size="14" />
-                        <X v-else :size="14" />
-                      </span>
-                      <div class="ai-point-body">
-                        <MarkdownContent
-                          class="ai-point-text"
-                          :source="item.point"
-                        />
-                        <small class="ai-point-status">{{
-                          item.hit ? "命中" : "未命中"
-                        }}</small>
-                        <MarkdownContent
-                          v-if="item.note"
-                          class="ai-point-note"
-                          :source="item.note"
-                        />
-                      </div>
-                    </li>
-                  </ul>
-                </section>
-                <div
-                  v-if="
-                    selfAssessment &&
-                    (!needsGradingChoice || aiDecision !== 'ask') &&
-                    !aiGradingBusy
-                  "
-                  class="self-assessment"
-                >
-                  <div>
-                    <h3>{{ selfAssessment.heading }}</h3>
-                    <p>{{ selfAssessment.hint }}</p>
-                  </div>
-                  <div class="inline">
-                    <button
-                      class="button success"
-                      :disabled="busy"
-                      @click="assess('correct')"
-                    >
-                      <Check :size="18" />正确</button
-                    ><button
-                      class="button assessment-incorrect"
-                      :disabled="busy"
-                      @click="assess('incorrect')"
-                    >
-                      <X :size="18" />错误
-                    </button>
-                  </div>
-                </div>
-                <p v-else-if="!problem.progress" class="form-warning">
-                  草稿已保留，提交后可自检；“不会”已加入错题，不计打卡。
+                <p v-if="aiPanel.overridden" class="ai-grading-note">
+                  AI 原始判分：{{ aiPanel.original }}（已被你修改）
                 </p>
-              </aside>
+                <div v-if="aiPanel.transcript" class="ai-transcript">
+                  <h4>图片作答转写</h4>
+                  <MarkdownContent
+                    class="ai-transcript-content"
+                    :source="aiPanel.transcript"
+                  />
+                  <small class="muted"
+                    >转写由视觉模型识别，仅自己可见；如识别有误，可用下方「自检修正」改判。</small
+                  >
+                </div>
+                <ul v-if="aiPanel.points.length" class="ai-points">
+                  <li
+                    v-for="(item, index) in aiPanel.points"
+                    :key="index"
+                    class="ai-point"
+                    :class="item.hit ? 'is-hit' : 'is-miss'"
+                  >
+                    <span class="ai-point-mark" aria-hidden="true">
+                      <Check v-if="item.hit" :size="13" />
+                      <X v-else :size="13" />
+                    </span>
+                    <div class="ai-point-body">
+                      <MarkdownContent
+                        class="ai-point-text"
+                        :source="item.point"
+                      />
+                      <small class="ai-point-status">{{
+                        item.hit ? "命中" : "未命中"
+                      }}</small>
+                      <MarkdownContent
+                        v-if="item.note"
+                        class="ai-point-note"
+                        :source="item.note"
+                      />
+                    </div>
+                  </li>
+                </ul>
+              </section>
+              <div
+                v-if="
+                  selfAssessment &&
+                  (!needsGradingChoice || aiDecision !== 'ask') &&
+                  !aiGradingBusy
+                "
+                class="self-assessment"
+              >
+                <div>
+                  <h3>{{ selfAssessment.heading }}</h3>
+                  <p>{{ selfAssessment.hint }}</p>
+                </div>
+                <div class="filter-actions">
+                  <button
+                    class="btn btn-secondary btn-sm"
+                    type="button"
+                    :disabled="busy"
+                    @click="assess('correct')"
+                  >
+                    <Check :size="15" />正确
+                  </button>
+                  <button
+                    class="btn btn-ghost btn-sm assessment-incorrect"
+                    type="button"
+                    :disabled="busy"
+                    @click="assess('incorrect')"
+                  >
+                    <X :size="15" />错误
+                  </button>
+                </div>
+              </div>
+              <p v-else-if="!problem.progress" class="text-source-note">
+                草稿已保留，提交后可自检；「不会」已加入错题，不计打卡。
+              </p>
+            </aside>
+          </div>
+        </section>
+
+        <section class="community-section" aria-labelledby="community-heading">
+          <div class="section-heading">
+            <h2 id="community-heading">
+              题解 <span class="count">{{ community.length }}</span>
+            </h2>
+            <p>审核通过后公开，作答不会自动发布</p>
+          </div>
+          <div v-if="!community.length" class="community-empty">
+            暂无题解。本版本做对后可以发布第一篇。
+          </div>
+          <article
+            v-for="s in community"
+            :key="s.id"
+            :id="'solution-' + s.id"
+            class="solution-card"
+            :class="{ 'forum-selected': route.query.solution === s.id }"
+          >
+            <div class="solution-heading">
+              <span class="avatar avatar-sm">{{ s.author.slice(0, 1) }}</span>
+              <strong class="solution-author">{{ s.author }}</strong>
+              <span class="solution-date">{{ s.created_at.slice(0, 10) }}</span>
+              <span class="tag tag-ghost">{{
+                s.status === "pending" ? "待审核" : statusName(s.status)
+              }}</span>
+            </div>
+            <p class="solution-body preserve-text">{{ s.body }}</p>
+            <ImageGallery :images="s.images" label="用户题解" compact />
+            <div class="solution-actions">
+              <button
+                v-if="s.status === 'approved'"
+                class="text-btn"
+                :disabled="busy"
+                @click="likeSolution(s)"
+              >
+                <Heart :size="15" :fill="s.liked ? 'currentColor' : 'none'" />{{
+                  s.likes
+                }}
+              </button>
+              <button
+                v-if="s.status === 'approved'"
+                class="text-btn"
+                :disabled="busy"
+                @click="showComments(s)"
+              >
+                <MessageSquare :size="15" />评论
+              </button>
+              <template v-if="s.user_id === state.user?.id">
+                <button class="text-btn" @click="edit(s)">编辑题解</button>
+                <button class="text-btn" :disabled="busy" @click="hide(s)">
+                  隐藏
+                </button>
+              </template>
+            </div>
+            <div v-if="comments[s.id]" class="comment-area">
+              <div v-for="c in comments[s.id]" :key="c.id" class="comment">
+                <strong>{{ c.author }}</strong
+                ><span v-if="c.status === 'pending'" class="muted">
+                  · 待审核</span
+                >
+                <p>{{ c.body }}</p>
+              </div>
+              <form class="comment-form" @submit.prevent="comment(s)">
+                <input
+                  v-model="commentText[s.id]"
+                  aria-label="评论内容"
+                  maxlength="2000"
+                  placeholder="输入评论"
+                /><button class="btn btn-secondary btn-sm" :disabled="busy">
+                  发送
+                </button>
+              </form>
+            </div>
+          </article>
+          <section
+            v-if="problem.progress?.can_publish"
+            id="solution-editor"
+            class="solution-editor"
+          >
+            <h3>{{ editingVersion ? "编辑题解" : "发布题解" }}</h3>
+            <p class="text-source-note" style="margin-top: 4px">
+              审核通过后公开，作答不会自动发布。
+            </p>
+            <label class="field"
+              >题解内容<textarea
+                id="solution-body"
+                v-model="solutionText"
+                class="textarea"
+                rows="4"
+                maxlength="20000"
+                placeholder="输入解题过程"
+              ></textarea>
+            </label>
+            <div v-if="solutionImages.length" class="upload-previews">
+              <div v-for="img in solutionImages" :key="img.id">
+                <img :src="img.url" alt="题解图片" /><button
+                  type="button"
+                  aria-label="移除题解图片"
+                  @click="
+                    solutionImages = solutionImages.filter(
+                      (i) => i.id !== img.id,
+                    )
+                  "
+                >
+                  <X :size="13" />
+                </button>
+              </div>
+            </div>
+            <div class="editor-actions">
+              <label class="btn btn-secondary btn-sm upload-label"
+                ><Upload :size="15" />题解图片<input
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  :disabled="busy"
+                  @change="files($event, 'solution')" /></label
+              ><button
+                class="btn btn-primary btn-sm"
+                :disabled="
+                  busy || (!solutionText.trim() && !solutionImages.length)
+                "
+                @click="publish"
+              >
+                <Send :size="15" />提交题解
+              </button>
             </div>
           </section>
-          <section
-            id="variant-practice"
-            class="paper-card variant-practice"
-            aria-labelledby="variant-heading"
-          >
-            <div class="section-heading compact">
-              <div>
-                <h2 id="variant-heading"><Sparkles :size="18" /> 一题多练</h2>
-              </div>
-              <span class="chip neutral">AI 仿题 · 同思路换数据</span>
+          <p v-else class="text-source-note">本版本做对后可发布题解。</p>
+        </section>
+      </div>
+
+      <aside class="problem-side">
+        <section class="paper-card status-side" aria-label="本题状态">
+          <div class="review-toolbar">
+            <h2>本题状态</h2>
+            <span class="tag tag-ghost">记录</span>
+          </div>
+          <div class="meta-line">
+            <div class="meta-item">
+              <span>题目版本</span><strong>v{{ problem.version }}</strong>
             </div>
-            <template v-if="!variant">
-              <p class="small-text muted">
-                用同一套思路解一道新数据的题，检验是真会还是记住了答案。同一道题的仿题会优先复用系统已生成并校验过的结果，节省等待与费用；答案仍只有你查看后才显示。
-              </p>
-              <div class="inline">
+            <div class="meta-item">
+              <span>参考答案</span
+              ><strong>{{ answerUnlocked ? "已解锁" : "待解锁" }}</strong>
+            </div>
+            <div class="meta-item">
+              <span>上次记录</span><strong>{{ progressLabel }}</strong>
+            </div>
+            <div class="meta-item">
+              <span>更新时间</span><strong>{{ lastAtLabel }}</strong>
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="variant-practice"
+          class="paper-card variant-practice"
+          aria-labelledby="variant-heading"
+        >
+          <div class="review-toolbar">
+            <h2 id="variant-heading">一题多练</h2>
+            <span class="tag tag-ghost">AI 仿题</span>
+          </div>
+          <template v-if="!variant">
+            <p class="answer-lock-note">
+              用同一套思路解一道新数据的题，检验是真会还是记住了答案。答案只有你查看后才显示。
+            </p>
+            <button
+              class="btn btn-secondary btn-block"
+              type="button"
+              :disabled="variantBusy || !state.user"
+              style="margin-top: 14px"
+              @click="practiceVariant"
+            >
+              <Sparkles :size="16" />{{
+                variantBusy
+                  ? "AI 正在命题与校验…"
+                  : problem.progress?.result === "incorrect"
+                    ? "针对这道错题生成变式"
+                    : "生成变式练习"
+              }}
+            </button>
+            <p v-if="!state.user" class="text-source-note">登录后可用。</p>
+          </template>
+          <div v-else class="variant-body">
+            <div class="variant-heading">
+              <span class="tag tag-ghost">{{ typeName(variant.type) }}</span>
+              <span
+                v-if="variant.pooled"
+                class="tag tag-ghost"
+                title="这道仿题来自系统共享题池，已通过校验"
+                >共享题池</span
+              >
+              <span
+                v-if="variant.result"
+                class="tag"
+                :class="
+                  variant.result === 'correct' ? 'tag-cyan' : 'tag-danger'
+                "
+                >{{ variant.result === "correct" ? "已做对" : "还不对" }}</span
+              >
+            </div>
+            <MarkdownContent :source="variant.question_text" />
+            <div v-if="!variantAnswerOpen" class="variant-answer-area">
+              <div v-if="variant.type === 'choice'" class="option-list">
                 <button
-                  class="button"
-                  :disabled="variantBusy || !state.user"
+                  v-for="option in variant.choice_options"
+                  :key="option"
+                  type="button"
+                  class="option"
+                  :class="{ 'is-selected': variantOptions.includes(option) }"
+                  :aria-pressed="variantOptions.includes(option)"
+                  @click="toggleVariantOption(option)"
+                >
+                  <span class="option-key">{{ option }}</span>
+                  <span class="option-text">{{ optionDetail(option) }}</span>
+                  <span class="option-mark" aria-hidden="true"
+                    ><Check :size="15"
+                  /></span>
+                </button>
+              </div>
+              <textarea
+                v-else
+                v-model="variantText"
+                class="textarea"
+                rows="4"
+                maxlength="8000"
+                style="margin-top: 12px; min-height: 110px"
+                placeholder="先自己解一遍，再对照答案"
+              ></textarea>
+              <div class="editor-actions">
+                <button
+                  class="btn btn-ghost btn-sm"
+                  type="button"
+                  :disabled="variantBusy"
                   @click="practiceVariant"
                 >
-                  <Sparkles :size="16" />{{
-                    variantBusy
-                      ? "AI 正在命题与校验…"
-                      : problem.progress?.result === "incorrect"
-                        ? "针对这道错题生成变式"
-                        : "生成变式练习"
-                  }}
+                  再来一题
                 </button>
-                <small v-if="!state.user" class="muted">登录后可用</small>
-              </div>
-            </template>
-            <div v-else class="variant-body">
-              <div class="variant-heading">
-                <span class="chip neutral">{{ typeName(variant.type) }}</span>
-                <span
-                  v-if="variant.pooled"
-                  class="chip neutral"
-                  title="这道仿题来自系统共享题池，已通过校验"
-                  >共享题池</span
+                <button
+                  class="btn btn-primary btn-sm"
+                  @click="showVariantAnswer"
                 >
-                <span
-                  v-for="point in variant.knowledge_points"
-                  :key="point.code"
-                  class="knowledge-chip"
-                  >{{ point.name }}</span
-                >
-                <span
-                  v-if="variant.result"
-                  class="chip"
-                  :class="
-                    variant.result === 'correct' ? 'success-chip' : 'error-chip'
-                  "
-                  >{{
-                    variant.result === "correct" ? "已做对" : "还不对"
-                  }}</span
-                >
+                  查看答案与解析
+                </button>
               </div>
-              <MarkdownContent :source="variant.question_text" />
-              <div v-if="!variantAnswerOpen" class="variant-answer-area">
-                <div v-if="variant.type === 'choice'" class="option-list">
-                  <label v-for="option in variant.choice_options" :key="option"
-                    ><input
-                      :checked="variantOptions.includes(option)"
-                      :type="variant.multiple ? 'checkbox' : 'radio'"
-                      :name="'variant-' + variant.id"
-                      :value="option"
-                      @change="toggleVariantOption(option)"
-                    /><span>{{ option }}</span></label
-                  >
-                </div>
-                <textarea
-                  v-else
-                  v-model="variantText"
-                  rows="4"
-                  maxlength="8000"
-                  placeholder="先自己解一遍，再对照答案"
-                ></textarea>
-                <div class="editor-actions">
-                  <button
-                    class="text-button"
-                    :disabled="variantBusy"
-                    @click="practiceVariant"
-                  >
-                    再来一题
-                  </button>
-                  <button class="button primary" @click="showVariantAnswer">
-                    查看答案与解析
-                  </button>
-                </div>
-              </div>
-              <div v-else class="variant-answer">
-                <div class="variant-answer-text">
-                  <strong>答案：</strong
-                  ><template v-if="variant.type === 'choice'">
-                    {{ (variant.correct_options || []).join("、") }} ·
-                    <MarkdownContent
-                      :source="variant.answer_text || ''"
-                      math-fallback /></template
-                  ><MarkdownContent
-                    v-else
+            </div>
+            <div v-else class="variant-answer">
+              <div class="variant-answer-text">
+                <strong>答案：</strong
+                ><template v-if="variant.type === 'choice'">
+                  {{ (variant.correct_options || []).join("、") }} ·
+                  <MarkdownContent
                     :source="variant.answer_text || ''"
-                    math-fallback
-                  />
-                </div>
-                <MarkdownContent
-                  v-if="variant.explanation"
-                  :source="variant.explanation"
+                    math-fallback /></template
+                ><MarkdownContent
+                  v-else
+                  :source="variant.answer_text || ''"
+                  math-fallback
                 />
-                <div v-if="!variant.result" class="editor-actions">
-                  <span class="small-text muted">对照后自评：</span>
+              </div>
+              <MarkdownContent
+                v-if="variant.explanation"
+                :source="variant.explanation"
+              />
+              <div v-if="!variant.result" class="editor-actions">
+                <span class="small-text muted">对照后自评：</span>
+                <div class="filter-actions">
                   <button
-                    class="button small success"
+                    class="btn btn-secondary btn-sm"
                     @click="markVariant('correct')"
                   >
                     <Check :size="15" />做对了
                   </button>
                   <button
-                    class="button small assessment-incorrect"
+                    class="btn btn-ghost btn-sm assessment-incorrect"
                     @click="markVariant('incorrect')"
                   >
                     <X :size="15" />还不对
                   </button>
                 </div>
-                <p v-else class="small-text muted">
-                  已记入学情分析。继续用同思路练新数据，直到独立做对。
-                </p>
-                <button
-                  class="text-button"
-                  :disabled="variantBusy"
-                  @click="practiceVariant"
-                >
-                  再做一道
-                </button>
               </div>
+              <p v-else class="text-source-note">
+                已记入学情分析。继续用同思路练新数据，直到独立做对。
+              </p>
+              <button
+                class="btn btn-ghost btn-sm"
+                type="button"
+                :disabled="variantBusy"
+                style="margin-top: 8px"
+                @click="practiceVariant"
+              >
+                再做一道
+              </button>
             </div>
-          </section>
-          <div v-if="random" class="editor-actions">
-            <button
-              class="button primary"
-              :disabled="busy || loading || filtersPending"
-              @click="next"
-            >
-              下一题<ArrowRight :size="17" />
-            </button>
           </div>
-          <section class="community-section">
-            <div class="section-heading">
-              <div>
-                <h2>
-                  题解 <span class="count">{{ community.length }}</span>
-                </h2>
-              </div>
-              <MessageSquare :size="23" />
-            </div>
-            <div v-if="!community.length" class="community-empty">暂无题解</div>
-            <article
-              v-for="s in community"
-              :key="s.id"
-              :id="'solution-' + s.id"
-              class="paper-card solution-card"
-              :class="{ 'forum-selected': route.query.solution === s.id }"
-            >
-              <div class="solution-heading">
-                <span class="avatar small-avatar">{{
-                  s.author.slice(0, 1)
-                }}</span
-                ><strong>{{ s.author }}</strong
-                ><span class="muted small-text">{{
-                  s.created_at.slice(0, 10)
-                }}</span
-                ><span class="chip neutral">{{
-                  s.status === "pending" ? "待审核" : statusName(s.status)
-                }}</span>
-              </div>
-              <p class="preserve-text">{{ s.body }}</p>
-              <ImageGallery :images="s.images" label="用户题解" />
-              <div class="solution-actions">
-                <button
-                  v-if="s.status === 'approved'"
-                  class="text-button inline"
-                  @click="likeSolution(s)"
-                  :disabled="busy"
-                >
-                  <Heart
-                    :size="16"
-                    :fill="s.liked ? 'currentColor' : 'none'"
-                  />{{ s.likes }}</button
-                ><button
-                  v-if="s.status === 'approved'"
-                  class="text-button inline"
-                  @click="showComments(s)"
-                  :disabled="busy"
-                >
-                  <MessageSquare :size="16" />评论</button
-                ><template v-if="s.user_id === state.user?.id"
-                  ><button class="text-button" @click="edit(s)">编辑题解</button
-                  ><button
-                    class="text-button"
-                    @click="hide(s)"
-                    :disabled="busy"
-                  >
-                    隐藏
-                  </button></template
-                >
-              </div>
-              <div v-if="comments[s.id]" class="comment-area">
-                <div v-for="c in comments[s.id]" :key="c.id" class="comment">
-                  <strong>{{ c.author }}</strong
-                  ><span v-if="c.status === 'pending'" class="muted">
-                    · 待审核</span
-                  >
-                  <p>{{ c.body }}</p>
-                </div>
-                <form class="comment-form" @submit.prevent="comment(s)">
-                  <input
-                    v-model="commentText[s.id]"
-                    aria-label="评论内容"
-                    maxlength="2000"
-                    placeholder="输入评论"
-                  /><button class="button small" :disabled="busy">发送</button>
-                </form>
-              </div>
-            </article>
-            <section
-              v-if="problem.progress?.can_publish"
-              id="solution-editor"
-              class="paper-card"
-            >
-              <h3>{{ editingVersion ? "编辑题解" : "发布题解" }}</h3>
-              <p class="muted small-text">审核通过后公开，作答不会自动发布。</p>
-              <label class="sr-only" for="solution-body">题解内容</label
-              ><textarea
-                id="solution-body"
-                v-model="solutionText"
-                rows="4"
-                maxlength="20000"
-                placeholder="输入解题过程"
-              ></textarea>
-              <div class="upload-previews">
-                <div v-for="img in solutionImages" :key="img.id">
-                  <img :src="img.url" alt="题解图片" /><button
-                    aria-label="移除题解图片"
-                    @click="
-                      solutionImages = solutionImages.filter(
-                        (i) => i.id !== img.id,
-                      )
-                    "
-                  >
-                    <X :size="13" />
-                  </button>
-                </div>
-              </div>
-              <div class="editor-actions">
-                <label class="button upload-label"
-                  ><Upload :size="16" />题解图片<input
-                    type="file"
-                    multiple
-                    accept="image/jpeg,image/png,image/webp"
-                    :disabled="busy"
-                    @change="files($event, 'solution')" /></label
-                ><button
-                  class="button primary"
-                  :disabled="
-                    busy || (!solutionText.trim() && !solutionImages.length)
-                  "
-                  @click="publish"
-                >
-                  <Send :size="16" />提交题解
-                </button>
-              </div>
-            </section>
-            <p v-else class="small-text muted center">
-              本版本做对后可发布题解。
-            </p>
-          </section>
-        </div>
-      </div></template
-    >
-  </div>
+        </section>
+      </aside>
+    </div>
+  </template>
 </template>
-<style scoped>
-.solution-card {
-  scroll-margin-top: 24px;
-}
-.solution-card.forum-selected {
-  border-color: var(--green);
-  box-shadow: 0 0 0 2px var(--sage);
-}
-.review-workspace {
-  scroll-margin-top: 24px;
-}
-.review-toolbar,
-.reference-panel-heading,
-.submission-preview-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.review-toolbar {
-  margin: 24px 0 16px;
-}
-.review-toolbar h2 {
-  margin: 0;
-  font-size: 18px;
-}
-.review-workspace > .answer-lock-note {
-  margin: 0 0 16px;
-}
-.review-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  gap: 20px;
-}
-.review-columns > .paper-card {
-  min-width: 0;
-  margin-bottom: 0;
-}
-.result-feedback {
-  --result-ink: var(--warning);
-  --result-bg: #fff8e9;
-  --result-line: #ead6af;
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 18px;
-  margin-bottom: 20px;
-  border: 1px solid var(--result-line);
-  border-left: 5px solid var(--result-ink);
-  border-radius: 8px;
-  background: var(--result-bg);
-  color: var(--result-ink);
-  animation: result-arrive 180ms ease-out;
-}
-.result-feedback.correct {
-  --result-ink: var(--green-dark);
-  --result-bg: #edf7ef;
-  --result-line: #b8d7bf;
-}
-.result-feedback.incorrect {
-  --result-ink: var(--danger);
-  --result-bg: #fff1ef;
-  --result-line: #e8b9b3;
-}
-.result-feedback strong {
-  display: block;
-  font-size: 22px;
-  line-height: 1.4;
-}
-.result-feedback p {
-  margin: 6px 0 0;
-  font-size: 13px;
-}
-.submission-preview-heading {
-  padding-bottom: 14px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--line);
-}
-.submitted-text {
-  padding: 14px;
-  background: #f8faf7;
-  border-radius: 6px;
-  overflow-wrap: anywhere;
-}
-.reference-panel {
-  display: flex;
-  flex-direction: column;
-}
-.reference-panel-heading {
-  flex-wrap: nowrap;
-  padding-bottom: 14px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--line);
-}
-.reference-panel-heading h2 {
-  margin: 0;
-  font-size: 17px;
-}
-.reference-panel-heading .icon-button {
-  min-width: 44px;
-  min-height: 44px;
-}
-.reference-body {
-  min-height: 0;
-  overflow-wrap: anywhere;
-}
-.reference-panel .self-assessment {
-  margin-top: 16px;
-  padding: 16px;
-  flex-shrink: 0;
-}
-.reference-panel .self-assessment p {
-  font-size: 13px;
-  margin-bottom: 12px;
-}
-.reference-panel .form-warning {
-  margin: 16px 0 0;
-}
-.ai-grading {
-  flex-shrink: 0;
-  margin-top: 16px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: #f7faf5;
-}
-.ai-grading-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  color: var(--green-dark);
-}
-.ai-grading-heading h3 {
-  margin: 0;
-  font-size: 15px;
-}
-.ai-score {
-  margin-left: auto;
-  padding: 2px 9px;
-  border-radius: 4px;
-  background: var(--sage);
-  color: var(--green-dark);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.ai-grading-note {
-  margin: 0 0 10px;
-  color: var(--warning);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.ai-transcript {
-  margin: 0 0 12px;
-  padding: 9px 10px;
-  border: 1px dashed #cfdcc8;
-  border-radius: 6px;
-  background: #fbfdf8;
-}
-.ai-transcript h4 {
-  margin: 0 0 5px;
-  font-size: 12px;
-  color: var(--green-dark);
-}
-.ai-transcript-content {
-  margin: 0 0 4px;
-  min-width: 0;
-  max-width: 100%;
-  max-height: 360px;
-  overflow: auto;
-  font-size: 14px;
-  line-height: 1.9;
-}
-.ai-transcript-content :deep(p) {
-  margin: 0 0 12px;
-}
-.ai-point-body :deep(.prose p) {
-  margin: 0;
-}
-.ai-transcript small {
-  display: block;
-  line-height: 1.6;
-}
-.ai-points {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.ai-point {
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--paper);
-}
-.ai-point.hit {
-  border-color: #b8d7bf;
-  background: #edf7ef;
-}
-.ai-point.miss {
-  border-color: #e8b9b3;
-  background: #fff1ef;
-}
-.ai-point-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  color: #fff;
-}
-.ai-point.hit .ai-point-mark {
-  background: var(--green);
-}
-.ai-point.miss .ai-point-mark {
-  background: var(--danger);
-}
-.ai-point-body {
-  flex: 1;
-  min-width: 0;
-}
-.ai-point-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.ai-point-status {
-  display: inline-block;
-  margin-top: 4px;
-  font-size: 11px;
-}
-.ai-point.hit .ai-point-status {
-  color: var(--green-dark);
-}
-.ai-point.miss .ai-point-status {
-  color: var(--danger);
-}
-.ai-point-note {
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.assessment-incorrect {
-  color: var(--danger);
-  border-color: #e8b9b3;
-  background: #fff1ef;
-}
-.submission-preview-heading .button {
-  min-height: 44px;
-}
-@keyframes result-arrive {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@media (min-width: 1100px) {
-  .review-columns.has-reference {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .reference-panel {
-    position: sticky;
-    top: 24px;
-    max-height: calc(100dvh - 48px);
-  }
-  .reference-body {
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-    scrollbar-gutter: stable;
-  }
-}
-@media (max-width: 640px) {
-  .solution-card {
-    scroll-margin-top: 155px;
-  }
-  .review-workspace {
-    scroll-margin-top: 130px;
-  }
-  .review-toolbar {
-    align-items: flex-start;
-  }
-  .review-toolbar .button {
-    padding: 10px 12px;
-    font-size: 12px;
-  }
-  .result-feedback {
-    padding: 16px 12px;
-    gap: 10px;
-  }
-  .result-feedback strong {
-    font-size: 21px;
-  }
-  .ai-grading {
-    padding: 12px;
-  }
-  .ai-grading-heading h3 {
-    font-size: 14px;
-  }
-  .ai-score {
-    font-size: 12px;
-  }
-  .ai-point {
-    padding: 8px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .result-feedback {
-    animation: none;
-  }
-}
-</style>

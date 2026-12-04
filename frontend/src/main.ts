@@ -6,7 +6,9 @@ import Problem from "./views/Problem.vue";
 import Auth from "./views/Auth.vue";
 import Learning from "./views/Learning.vue";
 import Admin from "./views/Admin.vue";
-import "./style.css";
+import "./styles/theme.css";
+import "./styles/pages.css";
+import "./styles/motion.css";
 const router = createRouter({
   history: createWebHistory(),
   routes: [

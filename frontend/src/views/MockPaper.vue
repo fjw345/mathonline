@@ -16,6 +16,8 @@ import { api, toast, typeName, upload } from "../api";
 import type { ImageAsset, MockItem, MockPaper } from "../types";
 import ImageGallery from "../components/ImageGallery.vue";
 import MarkdownContent from "../components/MarkdownContent.vue";
+import { askConfirm } from "../ui";
+
 const route = useRoute();
 const paper = ref<MockPaper>();
 const loading = ref(true);
@@ -155,10 +157,15 @@ async function submit() {
   if (!current || busy.value || uploading.value || review.value) return;
   if (!answeredCount.value) return;
   const unanswered = current.items.length - answeredCount.value;
-  const message = unanswered
-    ? `还有 ${unanswered} 题未作答，确定交卷？交卷后不能修改。`
-    : "确定交卷？交卷后不能修改。";
-  if (!window.confirm(message)) return;
+  const ok = await askConfirm({
+    title: "确认交卷？",
+    body:
+      (unanswered ? `还有 ${unanswered} 题未作答。` : "全部题目已作答。") +
+      "交卷后不能修改答案；填空与解答题需要你逐题自评。",
+    confirmLabel: "交卷",
+    cancelLabel: "继续作答",
+  });
+  if (!ok) return;
   busy.value = true;
   try {
     const payload = current.items.map((item) => {
@@ -215,471 +222,367 @@ function resultText(item: MockItem) {
   if (item.result === "pending") return "待自评";
   return "未作答";
 }
+function resultClass(item: MockItem) {
+  if (item.result === "correct") return "tag-cyan";
+  if (item.result === "incorrect") return "tag-danger";
+  return "tag-ghost";
+}
+function myAnswer(item: MockItem) {
+  const answer = answerFor(item);
+  if (item.type === "choice") return answer.options.join("、") || "未作答";
+  if (answer.text.trim()) return answer.text;
+  return answer.images.length ? "见图片作答" : "未作答";
+}
 function correctAnswer(item: MockItem) {
   if (item.type === "choice")
-    return "正确选项：" + (item.correct_options || []).join("、");
-  return "参考答案：" + (item.answer_text || "暂无");
+    return (item.correct_options || []).join("、") || "暂无";
+  return item.answer_text || "暂无";
 }
 </script>
+
 <template>
-  <div class="practice-page">
-    <RouterLink to="/mock" class="back-link"
-      ><ArrowLeft :size="16" />返回考试预测</RouterLink
-    >
-    <div v-if="loading" class="loading-panel">加载中…</div>
-    <div v-else-if="error" class="empty-state">
-      <h2>模拟卷暂时无法打开</h2>
-      <p>{{ error }}</p>
-      <button class="button" @click="load">重新加载</button>
-    </div>
-    <template v-else-if="paper">
-      <div class="page-heading">
-        <div>
-          <h1>{{ paper.title }}</h1>
-          <p class="mock-meta">
-            <span class="chip">{{ paper.subject }}</span>
-            <span class="chip neutral"
-              >{{ paper.items.length }} 题 · {{ paper.max_score }} 分</span
-            >
-            <span class="chip neutral"
-              ><Clock :size="14" />{{ paper.duration_minutes }} 分钟</span
-            >
-            <span v-if="paper.ai_items" class="chip neutral"
-              ><Sparkles :size="14" />{{ paper.ai_items }} 道 AI 仿题</span
-            >
-          </p>
-        </div>
-        <div
-          v-if="!review"
-          class="mock-timer"
-          :class="{ urgent: remaining < 300000 }"
+  <div class="mock-paper-head">
+    <div>
+      <RouterLink to="/mock" class="back-link">← 考试预测</RouterLink>
+      <h1 v-if="paper" class="mock-paper-title">{{ paper.title }}</h1>
+      <div v-if="paper" class="mock-paper-meta">
+        <span class="tag tag-ghost">{{ paper.subject }}</span>
+        <span class="tag tag-ghost"
+          >{{ paper.items.length }} 题 · {{ paper.max_score }} 分</span
         >
-          <Clock :size="18" />{{ remainingText }}
-        </div>
+        <span class="tag tag-ghost"
+          ><Clock :size="14" />{{ paper.duration_minutes }} 分钟</span
+        >
+        <span v-if="paper.ai_items" class="tag tag-cyan"
+          ><Sparkles :size="14" />{{ paper.ai_items }} 道 AI 仿题</span
+        >
       </div>
-      <section v-if="!review" class="paper-card mock-notice">
-        <p>
-          共 {{ paper.items.length }} 题，已作答
-          {{ answeredCount }} 题。交卷后显示参考答案、解析与按知识点统计的得分。
-          <template v-if="paper.ai_items">
-            AI
-            仿题由模型依据同类往年题命制，已通过独立求解校验；如公式或答案有误，请按解析核对并反馈。
-          </template>
-        </p>
-        <div class="editor-actions">
-          <span v-if="!answeredCount" class="small-text muted"
-            >请至少作答一题后再交卷。</span
-          >
-          <span class="small-text muted"
-            >自动判分：选择、填空；解答题由 AI 判分，不可用时转自评。</span
-          >
-          <button
-            class="button primary"
-            :disabled="busy || !!uploading || !answeredCount"
-            @click="submit"
-          >
-            <ArrowRight :size="16" />{{ busy ? "判分中…" : "交卷" }}
-          </button>
-        </div>
-      </section>
-      <section v-else class="paper-card score-hero">
-        <div>
-          <small class="muted">本次得分</small>
-          <strong
-            >{{ paper.score }}<span> / {{ paper.max_score }}</span></strong
-          >
-          <p class="small-text muted">
-            正确率 {{ percent }}% ·
-            {{
-              paper.submitted_at
-                ? paper.submitted_at.slice(0, 16).replace("T", " ")
-                : ""
-            }}
-          </p>
-        </div>
-        <div v-if="paper.knowledge_summary.length" class="score-knowledge">
-          <div
-            v-for="point in paper.knowledge_summary"
-            :key="point.code"
-            class="score-point"
-          >
-            <span>{{ point.name }}</span>
-            <div class="accuracy-bar">
-              <i
-                :style="{
-                  width:
-                    Math.round((point.score / Math.max(1, point.max)) * 100) +
-                    '%',
-                }"
-              ></i>
-            </div>
-            <small>{{ point.score }} / {{ point.max }}</small>
-          </div>
-        </div>
-      </section>
-      <section
-        v-if="paper.blueprint.rationale || paper.profile.welcome"
-        class="paper-card"
-      >
-        <div class="section-heading compact">
-          <h2><Eye :size="18" /> 预测依据</h2>
-        </div>
-        <p class="small-text">{{ paper.profile.welcome }}</p>
-        <p v-if="paper.blueprint.rationale" class="small-text muted">
-          {{ paper.blueprint.rationale }}
-        </p>
-        <div v-if="paper.blueprint.emphasis?.length" class="knowledge-row">
-          <span
-            v-for="point in paper.blueprint.emphasis"
-            :key="point.code"
-            class="knowledge-chip"
-            :title="point.reason"
-            >{{ point.name }}</span
-          >
-        </div>
-      </section>
-      <section
-        v-for="(section, sectionIndex) in sections"
-        :key="section.type + sectionIndex"
-        class="mock-section"
-      >
-        <div class="section-heading">
-          <div>
-            <h2>{{ typeName(section.type) }}</h2>
-          </div>
-          <span class="chip neutral"
-            >{{ section.items.length }} 题 ·
-            {{ section.items[0].points }} 分/题</span
-          >
-        </div>
-        <article
-          v-for="item in section.items"
-          :key="item.id"
-          class="paper-card mock-item"
-          :class="{
-            'mock-item-correct': item.result === 'correct',
-            'mock-item-wrong': item.result === 'incorrect',
-          }"
+    </div>
+    <div
+      v-if="paper && !review"
+      class="countdown"
+      :class="{ 'is-warning': remaining < 300000 }"
+    >
+      <span>剩余时间</span>
+      <strong>{{ remainingText }}</strong>
+    </div>
+  </div>
+
+  <div v-if="loading" class="loading-panel">加载中…</div>
+  <div v-else-if="error" class="empty-state" role="alert">
+    <span class="empty-mark" aria-hidden="true">!</span>
+    <h2 class="empty-title">模拟卷暂时无法打开</h2>
+    <p class="empty-copy">{{ error }}</p>
+    <button class="btn btn-primary" @click="load">重新加载</button>
+  </div>
+  <template v-else-if="paper">
+    <section v-if="!review" class="mock-notice">
+      <p>
+        共 {{ paper.items.length }} 题，已作答
+        <strong>{{ answeredCount }}</strong>
+        题。交卷后显示参考答案、解析与按知识点统计的得分。
+        <template v-if="paper.ai_items">
+          AI
+          仿题由模型依据同类往年题命制，已通过独立求解校验；如公式或答案有误，请按解析核对并反馈。
+        </template>
+      </p>
+      <div class="inline">
+        <span v-if="!answeredCount" class="text-source-note" style="margin: 0"
+          >请至少作答一题后再交卷。</span
         >
-          <div class="mock-item-heading">
-            <strong>第 {{ item.position }} 题</strong>
-            <span class="chip neutral">{{ item.points }} 分</span>
-            <span v-if="item.origin === 'ai'" class="chip ai-chip"
-              ><Sparkles :size="13" />AI 仿题</span
-            >
-            <span
-              v-if="review"
-              class="chip"
-              :class="
-                item.result === 'correct'
-                  ? 'success-chip'
-                  : item.result === 'incorrect'
-                    ? 'error-chip'
-                    : 'neutral'
-              "
-              >{{ resultText(item) }}</span
-            >
-            <span v-if="review" class="small-text muted"
-              >{{ item.score }} / {{ item.points }} 分</span
-            >
-          </div>
-          <div v-if="item.knowledge_points.length" class="knowledge-row">
-            <span
-              v-for="code in item.knowledge_points"
-              :key="code"
-              class="knowledge-chip"
-              >{{ knowledgeName(code) }}</span
-            >
-          </div>
-          <MarkdownContent :source="item.question_text" />
-          <div v-if="!review" class="mock-answer">
-            <div v-if="item.type === 'choice'" class="option-list">
-              <label v-for="option in item.choice_options" :key="option"
-                ><input
-                  :checked="answerFor(item).options.includes(option)"
-                  :type="item.multiple ? 'checkbox' : 'radio'"
-                  :name="'mock-' + item.id"
-                  :value="option"
-                  @change="toggleOption(item, option)"
-                /><span>{{ option }}</span></label
-              >
-            </div>
-            <textarea
-              v-else
-              v-model="ensure(item).text"
-              rows="4"
-              maxlength="8000"
-              :placeholder="
-                item.type === 'blank' ? '填写最终答案' : '写出关键步骤与结果'
-              "
-            ></textarea>
-            <template v-if="item.type === 'solution'">
-              <ImageGallery
-                v-if="answerFor(item).images.length"
-                :images="answerFor(item).images"
-                label="我的作答"
-                compact
-                removable
-                :disabled="busy || !!uploading"
-                @remove="removeImage(item, $event)"
-              />
-              <div class="editor-actions">
-                <label
-                  class="button upload-label mock-upload"
-                  :class="{
-                    disabled:
-                      busy ||
-                      !!uploading ||
-                      answerFor(item).images.length >= maxImages,
-                  }"
-                >
-                  <Upload :size="16" />{{
-                    uploading === item.id ? "上传中…" : "上传作答图片"
-                  }}
-                  <input
-                    class="sr-only"
-                    type="file"
-                    multiple
-                    accept="image/jpeg,image/png,image/webp"
-                    :aria-label="`上传第 ${item.position} 题作答图片`"
-                    :disabled="
-                      busy ||
-                      !!uploading ||
-                      answerFor(item).images.length >= maxImages
-                    "
-                    @change="uploadImages(item, $event)"
-                  />
-                </label>
-                <small class="muted" role="status"
-                  >{{ answerFor(item).images.length }} /
-                  {{ maxImages }} 张</small
-                >
-              </div>
-            </template>
-          </div>
-          <template v-else>
-            <div class="mock-review-block">
-              <p class="small-text muted">
-                我的作答：
-                {{
-                  item.type === "choice"
-                    ? answerFor(item).options.join("、") || "未作答"
-                    : answerFor(item).text ||
-                      (answerFor(item).images.length ? "" : "未作答")
-                }}
-              </p>
-              <ImageGallery
-                v-if="answerFor(item).images.length"
-                :images="answerFor(item).images"
-                label="我的作答"
-                compact
-              />
-              <div class="mock-correct-answer">
-                <template v-if="item.type === 'choice'">{{
-                  correctAnswer(item)
-                }}</template>
-                <template v-else
-                  >参考答案：<MarkdownContent
-                    :source="item.answer_text || '暂无'"
-                    math-fallback
-                /></template>
-              </div>
-              <div
-                v-if="
-                  item.origin === 'ai' &&
-                  item.correct_options?.length &&
-                  item.type === 'choice'
-                "
-                class="small-text muted"
-              >
-                正确选项内容：<MarkdownContent
-                  :source="item.answer_text || ''"
-                  math-fallback
-                />
-              </div>
-              <MarkdownContent
-                v-if="item.explanation"
-                :source="item.explanation"
-              />
-              <p v-if="item.feedback" class="small-text muted">
-                {{ item.feedback }}
-              </p>
-              <div v-if="item.result === 'pending'" class="mock-self-check">
-                <span class="small-text"
-                  ><CircleHelp :size="15" /> 对照答案后自评：</span
-                >
-                <button
-                  class="button small success"
-                  :disabled="reviewing === item.id"
-                  @click="mark(item, 'correct')"
-                >
-                  <Check :size="15" />正确
-                </button>
-                <button
-                  class="button small assessment-incorrect"
-                  :disabled="reviewing === item.id"
-                  @click="mark(item, 'incorrect')"
-                >
-                  <X :size="15" />错误
-                </button>
-              </div>
-            </div>
-          </template>
-        </article>
-      </section>
-      <div v-if="!review" class="editor-actions mock-submit-bottom">
         <button
-          class="button primary"
+          class="btn btn-primary"
+          type="button"
           :disabled="busy || !!uploading || !answeredCount"
           @click="submit"
         >
           <ArrowRight :size="16" />{{ busy ? "判分中…" : "交卷并查看解析" }}
         </button>
       </div>
-      <div v-else class="editor-actions">
-        <RouterLink to="/mock" class="button"
-          ><ArrowLeft :size="16" />返回考试预测</RouterLink
-        >
-        <RouterLink to="/mock" class="button primary"
-          >再生成一张<ArrowRight :size="16"
-        /></RouterLink>
+    </section>
+
+    <section v-else class="paper-card score-hero">
+      <div>
+        <div class="big-score">
+          {{ paper.score }}<span> / {{ paper.max_score }}</span>
+        </div>
+        <p>
+          正确率 {{ percent }}% ·
+          {{
+            paper.submitted_at
+              ? paper.submitted_at.slice(0, 16).replace("T", " ")
+              : ""
+          }}
+        </p>
+        <p class="text-source-note" style="margin: 0">
+          待自评项的分数会在你标记后重算。
+        </p>
       </div>
-    </template>
-  </div>
+      <div v-if="paper.knowledge_summary.length">
+        <div class="score-bars">
+          <div
+            v-for="point in paper.knowledge_summary"
+            :key="point.code"
+            class="score-bar-row"
+          >
+            <span>{{ point.name }}</span>
+            <span class="bar-track">
+              <span
+                class="bar-fill"
+                :class="{
+                  'bar-fill--danger':
+                    point.score / Math.max(1, point.max) < 0.6,
+                }"
+                :style="{
+                  width:
+                    Math.round((point.score / Math.max(1, point.max)) * 100) +
+                    '%',
+                }"
+              ></span>
+            </span>
+            <b>{{ point.score }} / {{ point.max }}</b>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section
+      v-if="paper.blueprint.rationale || paper.profile.welcome"
+      class="paper-card"
+      style="margin-top: 20px"
+    >
+      <div class="review-toolbar">
+        <h2><Eye :size="18" /> 预测依据</h2>
+        <span class="tag tag-ghost">模型蓝图</span>
+      </div>
+      <p v-if="paper.profile.welcome" class="answer-lock-note">
+        {{ paper.profile.welcome }}
+      </p>
+      <p
+        v-if="paper.blueprint.rationale"
+        class="text-source-note"
+        style="margin-top: 8px"
+      >
+        {{ paper.blueprint.rationale }}
+      </p>
+      <div v-if="paper.blueprint.emphasis?.length" class="knowledge-row">
+        <span
+          v-for="point in paper.blueprint.emphasis"
+          :key="point.code"
+          class="knowledge-chip"
+          :title="point.reason"
+          >{{ point.name }}</span
+        >
+      </div>
+    </section>
+
+    <section
+      v-for="(section, sectionIndex) in sections"
+      :key="section.type + sectionIndex"
+      class="mock-section"
+    >
+      <div class="section-heading">
+        <h2>
+          {{ typeName(section.type) }}
+          <span class="count">{{ section.items.length }}</span>
+        </h2>
+        <p>{{ section.items[0].points }} 分 / 题</p>
+      </div>
+      <article
+        v-for="item in section.items"
+        :key="item.id"
+        class="paper-card mock-item"
+        :class="{
+          'mock-item-correct': item.result === 'correct',
+          'mock-item-wrong': item.result === 'incorrect',
+        }"
+      >
+        <div class="mock-item-head">
+          <span class="q-no"
+            >Q{{ String(item.position).padStart(2, "0") }}</span
+          >
+          <span class="tag tag-ghost"
+            >{{ typeName(item.type) }}{{ item.multiple ? " · 多选" : "" }}</span
+          >
+          <span class="tag tag-ghost">{{ item.points }} 分</span>
+          <span v-if="item.origin === 'ai'" class="tag tag-cyan"
+            ><Sparkles :size="13" />AI 仿题</span
+          >
+          <span v-if="review" class="tag" :class="resultClass(item)">{{
+            resultText(item)
+          }}</span>
+          <span v-if="review" class="text-source-note" style="margin: 0"
+            >{{ item.score }} / {{ item.points }} 分</span
+          >
+        </div>
+        <div v-if="item.knowledge_points.length" class="knowledge-row">
+          <span
+            v-for="code in item.knowledge_points"
+            :key="code"
+            class="knowledge-chip"
+            >{{ knowledgeName(code) }}</span
+          >
+        </div>
+        <div class="question-canvas">
+          <MarkdownContent :source="item.question_text" />
+        </div>
+        <div v-if="!review" class="mock-answer">
+          <div v-if="item.type === 'choice'" class="option-list">
+            <button
+              v-for="option in item.choice_options"
+              :key="option"
+              type="button"
+              class="option"
+              :class="{
+                'is-selected': answerFor(item).options.includes(option),
+              }"
+              :aria-pressed="answerFor(item).options.includes(option)"
+              :aria-label="`第 ${item.position} 题 选项 ${option}`"
+              @click="toggleOption(item, option)"
+            >
+              <span class="option-key">{{ option }}</span>
+              <span class="option-text">{{
+                option.length > 2 ? option : ""
+              }}</span>
+              <span class="option-mark" aria-hidden="true"
+                ><Check :size="15"
+              /></span>
+            </button>
+          </div>
+          <textarea
+            v-else
+            v-model="ensure(item).text"
+            class="textarea"
+            rows="4"
+            maxlength="8000"
+            style="margin-top: 12px; min-height: 110px"
+            :placeholder="
+              item.type === 'blank' ? '填写最终答案' : '写出关键步骤与结果'
+            "
+          ></textarea>
+          <template v-if="item.type === 'solution'">
+            <ImageGallery
+              v-if="answerFor(item).images.length"
+              :images="answerFor(item).images"
+              label="我的作答"
+              compact
+              removable
+              :disabled="busy || !!uploading"
+              @remove="removeImage(item, $event)"
+            />
+            <div class="editor-actions">
+              <label
+                class="btn btn-secondary btn-sm upload-label"
+                :class="{
+                  disabled:
+                    busy ||
+                    !!uploading ||
+                    answerFor(item).images.length >= maxImages,
+                }"
+              >
+                <Upload :size="15" />{{
+                  uploading === item.id ? "上传中…" : "上传作答图片"
+                }}
+                <input
+                  class="sr-only"
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  :aria-label="`上传第 ${item.position} 题作答图片`"
+                  :disabled="
+                    busy ||
+                    !!uploading ||
+                    answerFor(item).images.length >= maxImages
+                  "
+                  @change="uploadImages(item, $event)"
+                />
+              </label>
+              <small class="muted" role="status"
+                >{{ answerFor(item).images.length }} / {{ maxImages }} 张</small
+              >
+            </div>
+          </template>
+        </div>
+        <template v-else>
+          <div class="mock-review">
+            <div class="review-answers">
+              <div
+                class="answer-block"
+                :class="
+                  item.type === 'choice'
+                    ? item.result === 'correct'
+                      ? 'is-right'
+                      : 'is-wrong'
+                    : ''
+                "
+              >
+                <span>我的作答</span><strong>{{ myAnswer(item) }}</strong>
+              </div>
+              <div class="answer-block is-right">
+                <span>参考答案</span>
+                <strong v-if="item.type === 'choice'">{{
+                  correctAnswer(item)
+                }}</strong>
+                <strong v-else
+                  ><MarkdownContent
+                    :source="item.answer_text || '暂无'"
+                    math-fallback
+                /></strong>
+              </div>
+            </div>
+            <ImageGallery
+              v-if="answerFor(item).images.length"
+              :images="answerFor(item).images"
+              label="我的作答"
+              compact
+            />
+            <div v-if="item.explanation" class="explain">
+              <strong>解析</strong>
+              <MarkdownContent :source="item.explanation" />
+            </div>
+            <p v-if="item.feedback" class="text-source-note">
+              {{ item.feedback }}
+            </p>
+            <div v-if="item.result === 'pending'" class="mock-self-check">
+              <span class="text-source-note" style="margin: 0"
+                ><CircleHelp :size="15" /> 对照答案后自评：</span
+              >
+              <button
+                class="btn btn-secondary btn-sm"
+                :disabled="reviewing === item.id"
+                @click="mark(item, 'correct')"
+              >
+                <Check :size="15" />正确
+              </button>
+              <button
+                class="btn btn-ghost btn-sm assessment-incorrect"
+                :disabled="reviewing === item.id"
+                @click="mark(item, 'incorrect')"
+              >
+                <X :size="15" />错误
+              </button>
+            </div>
+          </div>
+        </template>
+      </article>
+    </section>
+
+    <div class="editor-actions" style="border-top: 0; margin-top: 24px">
+      <RouterLink to="/mock" class="btn btn-secondary"
+        ><ArrowLeft :size="16" />返回考试预测</RouterLink
+      >
+      <button
+        v-if="!review"
+        class="btn btn-primary"
+        type="button"
+        :disabled="busy || !!uploading || !answeredCount"
+        @click="submit"
+      >
+        <ArrowRight :size="16" />{{ busy ? "判分中…" : "交卷并查看解析" }}
+      </button>
+      <RouterLink v-else to="/mock" class="btn btn-primary"
+        >再生成一张 <ArrowRight :size="16"
+      /></RouterLink>
+    </div>
+  </template>
 </template>
-<style scoped>
-.mock-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 0 0;
-}
-.mock-timer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  font-variant-numeric: tabular-nums;
-  background: #fff;
-}
-.mock-timer.urgent {
-  color: #a6392f;
-  border-color: #e7c4bf;
-  background: #fdf4f2;
-}
-.mock-notice p {
-  margin: 0 0 8px;
-  font-size: 12px;
-  line-height: 1.8;
-}
-.score-hero {
-  display: grid;
-  grid-template-columns: minmax(160px, 220px) 1fr;
-  gap: 24px;
-  align-items: center;
-}
-.score-hero strong {
-  display: block;
-  font-size: 42px;
-  line-height: 1.1;
-}
-.score-hero strong span {
-  font-size: 16px;
-  color: var(--muted);
-}
-.score-knowledge {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 10px;
-}
-.score-point {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-}
-.score-point .accuracy-bar {
-  margin: 0;
-}
-.mock-section {
-  margin-top: 22px;
-}
-.mock-item {
-  margin-bottom: 12px;
-}
-.mock-item-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-.ai-chip {
-  color: #6b4a12;
-  border-color: #e3cd9a;
-  background: #fdf6e3;
-}
-.success-chip {
-  color: #24624d;
-  border-color: #bfdccd;
-  background: #eef8f2;
-}
-.error-chip {
-  color: #8a3128;
-  border-color: #e7c4bf;
-  background: #fdf1ef;
-}
-.mock-item-correct {
-  border-left: 3px solid #3d7d62;
-}
-.mock-item-wrong {
-  border-left: 3px solid #b4503f;
-}
-.mock-answer {
-  margin-top: 10px;
-}
-.mock-answer textarea {
-  width: 100%;
-  min-height: 96px;
-}
-.mock-upload input {
-  display: block;
-}
-.mock-upload:has(input:focus-visible) {
-  outline: 3px solid #7bb8a5;
-  outline-offset: 3px;
-}
-.mock-review-block {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed #e4e9dd;
-}
-.mock-correct-answer {
-  margin: 6px 0;
-  font-weight: 600;
-  color: var(--green-dark);
-}
-.mock-self-check {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-.mock-self-check .small-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.mock-submit-bottom {
-  margin-top: 8px;
-}
-@media (max-width: 640px) {
-  .score-hero {
-    grid-template-columns: 1fr;
-  }
-}
-</style>
