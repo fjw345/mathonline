@@ -282,9 +282,6 @@ function closeOnBackdrop(event: MouseEvent) {
       <header class="topbar">
         <div class="topbar-left">
           <span class="topbar-title">别样的数学♂练习大战</span>
-          <span class="env-badge">{{
-            state.health.mode === "local" ? "本地版" : "在线版"
-          }}</span>
         </div>
         <div class="topbar-right">
           <span v-if="todayLabel" class="topbar-date">{{ todayLabel }}</span>
@@ -315,8 +312,8 @@ function closeOnBackdrop(event: MouseEvent) {
         <span>嗟，来算 · {{ year }}</span>
         <span>{{
           state.health.mode === "local"
-            ? "本地版 · 数据保存在本机"
-            : "在线版 · 每日一题按北京时间"
+            ? "数据保存在本机"
+            : "每日一题按北京时间"
         }}</span>
       </footer>
     </div>

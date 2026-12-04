@@ -13,7 +13,6 @@ const props = defineProps<{
   daily: boolean;
   busy: boolean;
   locked: boolean;
-  opened: boolean;
   pending: boolean;
 }>();
 const filters = defineModel<PracticeFilters>({ required: true });
@@ -164,7 +163,7 @@ function reset() {
               ? locked
                 ? "今日题目固定，明天可重新筛选。"
                 : "筛选后打开题目，当天不再更换。"
-              : "筛选尚未应用，当前题目和草稿保留。"
+              : "筛选未应用，当前题目保留。"
           }}
         </p>
         <div v-if="locked && !advanced" class="filter-selection-summary">
@@ -290,15 +289,15 @@ function reset() {
             重试
           </button>
         </div>
-        <div class="practice-filter-actions">
-          <p v-if="!locked" class="filter-count" role="status">
+        <div v-if="!locked" class="practice-filter-actions">
+          <p class="filter-count" role="status">
             {{
               counting
                 ? "正在匹配…"
                 : countError ||
                   (count === 0
                     ? "暂无匹配题目，请调整筛选。"
-                    : `当前条件匹配 ${count ?? "—"} 道题`)
+                    : `匹配 ${count ?? "—"} 道题`)
             }}
             <button
               v-if="countError"
@@ -309,12 +308,8 @@ function reset() {
               重试
             </button>
           </p>
-          <p v-else class="filter-count">
-            {{ opened ? "今日题目已打开" : "今日题目已分配" }}
-          </p>
           <div class="filter-actions">
             <button
-              v-if="!locked"
               type="button"
               class="btn btn-ghost"
               :disabled="busy"
@@ -322,20 +317,8 @@ function reset() {
             >
               重置条件
             </button>
-            <button
-              v-if="!daily || !opened"
-              class="btn btn-primary"
-              :disabled="!canApply"
-            >
-              {{
-                busy
-                  ? "正在准备…"
-                  : daily
-                    ? locked
-                      ? "继续今日题目"
-                      : "按此范围开始"
-                    : "应用筛选"
-              }}
+            <button class="btn btn-primary" :disabled="!canApply">
+              {{ busy ? "正在准备…" : daily ? "按此范围开始" : "应用筛选" }}
             </button>
           </div>
         </div>

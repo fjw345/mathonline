@@ -161,7 +161,7 @@ const resultFeedback = computed(() => {
           kind: "pending",
           icon: CircleHelp,
           title: "已提交，待核对",
-          detail: "参考答案已解锁，可选择 AI 判题或自己核对。",
+          detail: "参考答案已解锁。",
         };
   const ai = p.ai_grading;
   const self = p.result_source === "self_assessment";
@@ -189,11 +189,6 @@ const progressLabel = computed(() => {
   if (p.outdated) return "题目已更新";
   return statusName(p.result);
 });
-const lastAtLabel = computed(() => {
-  const value = problem.value?.progress?.last_at;
-  if (!value) return "—";
-  return formatTime(value);
-});
 const daily = computed(() => route.path === "/daily"),
   random = computed(() => route.path === "/practice");
 const filtersPending = computed(
@@ -205,21 +200,6 @@ const filtersPending = computed(
 const modeTitle = computed(() =>
   daily.value ? "每日一题" : random.value ? "随机练习" : "题目详情",
 );
-const modeSub = computed(() =>
-  daily.value
-    ? "每天一道题，提交并完成核对后打卡。"
-    : random.value
-      ? "从当前筛选里抽一道，换题不换路由。"
-      : "提交作答或点「不会」后解锁参考答案。",
-);
-function formatTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(
-    date.getDate(),
-  )} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 function filterQuery() {
   return practiceFilterQuery(readPracticeFilters(route.query));
 }
@@ -898,11 +878,7 @@ async function comment(s: Solution) {
 
 <template>
   <div class="problem-head">
-    <div>
-      <RouterLink to="/" class="back-link">← 题库</RouterLink>
-      <h1>{{ modeTitle }}</h1>
-      <p class="page-sub">{{ modeSub }}</p>
-    </div>
+    <h1>{{ modeTitle }}</h1>
     <div class="head-actions">
       <button
         v-if="random && problem"
@@ -931,7 +907,6 @@ async function comment(s: Solution) {
     :daily="daily"
     :busy="busy || loading"
     :locked="daily && !!assignment"
-    :opened="!!problem"
     :pending="filtersPending"
     @apply="applyFilters"
   />
@@ -962,13 +937,7 @@ async function comment(s: Solution) {
     <h2 class="empty-title">
       {{ assignment ? "今日题目已分配，还没有打开" : "尚未打开今日题目" }}
     </h2>
-    <p class="empty-copy">
-      {{
-        assignment
-          ? "打开后题目固定，完成核对即可打卡。"
-          : "先选取范围，打开后今天不再更换。"
-      }}
-    </p>
+    <p v-if="assignment" class="empty-copy">完成核对即可打卡。</p>
     <button class="btn btn-primary" type="button" @click="openDaily">
       {{ assignment ? "继续今日题目" : "打开今日题目" }}
     </button>
@@ -1022,9 +991,7 @@ async function comment(s: Solution) {
             </button>
           </div>
           <h2 class="problem-title">{{ problem.title }}</h2>
-          <p class="problem-sub">
-            {{ problem.group_name }} · 版本 v{{ problem.version }}
-          </p>
+          <p class="problem-sub">{{ problem.group_name }}</p>
           <div
             v-if="problem.knowledge_points.length"
             class="knowledge-row"
@@ -1046,7 +1013,7 @@ async function comment(s: Solution) {
               :source="problem.question_text"
             />
             <p v-if="problem.question_text" class="text-source-note">
-              题面文字由自动识别生成；如公式与题意不符，请在下方反馈。
+              题面文字自动识别。
             </p>
             <div v-else class="empty-state">
               <p class="empty-copy">本题文字版整理中，可先看原图。</p>
@@ -1142,7 +1109,7 @@ async function comment(s: Solution) {
             </button>
           </div>
           <p v-if="!answerUnlocked" class="answer-lock-note">
-            提交作答或点击「不会」后可查看参考答案。
+            提交或点「不会」解锁。
           </p>
           <div
             class="review-columns"
@@ -1226,7 +1193,7 @@ async function comment(s: Solution) {
                   class="small-text muted"
                   style="margin-top: 12px"
                 >
-                  修改后请重新提交；上方显示上次结果。
+                  修改后需重新提交。
                 </p>
                 <div
                   v-if="problem.type === 'choice'"
@@ -1319,10 +1286,8 @@ async function comment(s: Solution) {
                   </div>
                 </div>
                 <p class="text-source-note">
-                  作答仅自己可见。{{
-                    problem.type === "choice"
-                      ? "提交后自动判分。"
-                      : "最多 5 张图片；提交后需选择 AI 判题或自己核对。"
+                  仅自己可见{{
+                    problem.type === "choice" ? "" : " · 最多 5 张图片"
                   }}
                 </p>
               </template>
@@ -1366,7 +1331,7 @@ async function comment(s: Solution) {
                   <MarkdownContent :source="answer.text" />
                 </div>
                 <p v-if="answer.text" class="text-source-note">
-                  答案文字由自动识别生成；如有疑问请反馈。
+                  答案文字自动识别。
                 </p>
                 <p v-else class="answer-lock-note">暂无文字答案。</p>
               </div>
@@ -1376,9 +1341,7 @@ async function comment(s: Solution) {
                 aria-label="选择核对方式"
               >
                 <h3>是否使用 AI 判题？</h3>
-                <p>
-                  参考答案已提供。选择 AI 判题才会发送本次作答；也可自行核对。
-                </p>
+                <p>选择 AI 判题才会发送本次作答；也可自行核对。</p>
                 <p v-if="aiGradingError" class="form-warning" role="status">
                   {{ aiGradingError }}
                 </p>
@@ -1501,10 +1464,12 @@ async function comment(s: Solution) {
             <h2 id="community-heading">
               题解 <span class="count">{{ community.length }}</span>
             </h2>
-            <p>审核通过后公开，作答不会自动发布</p>
           </div>
-          <div v-if="!community.length" class="community-empty">
-            暂无题解。本版本做对后可以发布第一篇。
+          <div
+            v-if="!community.length && !problem.progress?.can_publish"
+            class="community-empty"
+          >
+            暂无题解，本版本做对后可发布。
           </div>
           <article
             v-for="s in community"
@@ -1622,7 +1587,9 @@ async function comment(s: Solution) {
               </button>
             </div>
           </section>
-          <p v-else class="text-source-note">本版本做对后可发布题解。</p>
+          <p v-else-if="community.length" class="text-source-note">
+            本版本做对后可发布题解。
+          </p>
         </section>
       </div>
 
@@ -1630,21 +1597,14 @@ async function comment(s: Solution) {
         <section class="paper-card status-side" aria-label="本题状态">
           <div class="review-toolbar">
             <h2>本题状态</h2>
-            <span class="tag tag-ghost">记录</span>
           </div>
           <div class="meta-line">
-            <div class="meta-item">
-              <span>题目版本</span><strong>v{{ problem.version }}</strong>
-            </div>
             <div class="meta-item">
               <span>参考答案</span
               ><strong>{{ answerUnlocked ? "已解锁" : "待解锁" }}</strong>
             </div>
             <div class="meta-item">
               <span>上次记录</span><strong>{{ progressLabel }}</strong>
-            </div>
-            <div class="meta-item">
-              <span>更新时间</span><strong>{{ lastAtLabel }}</strong>
             </div>
           </div>
         </section>
@@ -1659,9 +1619,6 @@ async function comment(s: Solution) {
             <span class="tag tag-ghost">AI 仿题</span>
           </div>
           <template v-if="!variant">
-            <p class="answer-lock-note">
-              用同一套思路解一道新数据的题，检验是真会还是记住了答案。答案只有你查看后才显示。
-            </p>
             <button
               class="btn btn-secondary btn-block"
               type="button"
@@ -1761,7 +1718,6 @@ async function comment(s: Solution) {
                 :source="variant.explanation"
               />
               <div v-if="!variant.result" class="editor-actions">
-                <span class="small-text muted">对照后自评：</span>
                 <div class="filter-actions">
                   <button
                     class="btn btn-secondary btn-sm"
@@ -1777,9 +1733,7 @@ async function comment(s: Solution) {
                   </button>
                 </div>
               </div>
-              <p v-else class="text-source-note">
-                已记入学情分析。继续用同思路练新数据，直到独立做对。
-              </p>
+              <p v-else class="text-source-note">已记入学情分析。</p>
               <button
                 class="btn btn-ghost btn-sm"
                 type="button"

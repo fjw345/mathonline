@@ -308,16 +308,11 @@
 }
 
 .problem-head h1 {
-  margin-top: 10px;
   font-family: var(--font-display);
   font-size: clamp(30px, 3.4vw, 42px);
   font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.1;
-}
-
-.problem-head .page-sub {
-  margin-top: 8px;
 }
 
 .problem-head .head-actions {
@@ -522,6 +517,7 @@
   color: var(--fg);
   font-size: 18px;
   line-height: 1.65;
+  overflow-x: auto;
 }
 
 .question-canvas .prose {
