@@ -1,29 +1,60 @@
 <script setup lang="ts">
-import { ArrowUpRight, Check } from "lucide-vue-next";
+import { computed } from "vue";
+import { ArrowUpRight } from "lucide-vue-next";
 import { typeName } from "../api";
 import type { Problem } from "../types";
 import MarkdownContent from "./MarkdownContent.vue";
-defineProps<{ problem: Problem }>();
+
+const props = withDefaults(
+  defineProps<{
+    problem: Problem;
+    showTags?: boolean;
+    showKnowledge?: boolean;
+    showProgress?: boolean;
+  }>(),
+  { showTags: true, showKnowledge: true, showProgress: true },
+);
+
+const status = computed(() => {
+  const progress = props.problem.progress;
+  if (!progress) return { text: "未作答", className: "" };
+  if (progress.outdated)
+    return { text: "题目已更新", className: "status-pending" };
+  if (progress.result === "pending")
+    return { text: "待自检", className: "status-pending" };
+  if (progress.result === "correct")
+    return { text: "已做对", className: "status-correct" };
+  return { text: "错误", className: "status-wrong" };
+});
 </script>
+
 <template>
-  <RouterLink :to="'/problems/' + problem.id" class="problem-card"
-    ><div class="card-head">
-      <span class="chip">{{ typeName(problem.type) }}</span
-      ><span class="card-year"
-        >{{ problem.year }} <ArrowUpRight :size="17"
-      /></span>
+  <RouterLink :to="'/problems/' + problem.id" class="problem-card">
+    <div class="pc-top">
+      <span class="tag tag-ghost">
+        {{ typeName(problem.type) }}{{ problem.multiple ? " · 多选" : "" }}
+      </span>
+      <span class="pc-year">{{ problem.year }}</span>
+      <span
+        v-if="showProgress !== false"
+        class="pc-status"
+        :class="status.className"
+        >{{ status.text }}</span
+      >
     </div>
-    <div class="card-image text-preview">
+    <div class="pc-preview">
       <MarkdownContent
         v-if="problem.question_text"
         :source="problem.question_text"
         compact
-        class="card-text"
       />
-      <p v-else class="card-text-missing">本题文字版整理中</p>
+      <p v-else class="pc-preview-missing">本题文字版整理中</p>
     </div>
-    <h3>{{ problem.title }}</h3>
-    <div v-if="problem.knowledge_points.length" class="knowledge-row">
+    <h3 class="pc-title">{{ problem.title }}</h3>
+    <div
+      v-if="showKnowledge !== false && problem.knowledge_points.length"
+      class="pc-knowledge"
+    >
       <span
         v-for="item in problem.knowledge_points.slice(0, 2)"
         :key="item.code"
@@ -31,53 +62,9 @@ defineProps<{ problem: Problem }>();
         >{{ item.name }}</span
       >
     </div>
-    <div class="card-foot">
-      <span>{{ problem.tags.join("、") }}</span
-      ><span
-        v-if="problem.progress"
-        class="state-text"
-        :class="problem.progress.result"
-        ><Check v-if="problem.progress.result === 'correct'" :size="14" />{{
-          problem.progress.outdated
-            ? "题目已更新"
-            : problem.progress.result === "pending"
-              ? "待自检"
-              : problem.progress.result === "correct"
-                ? "已做对"
-                : "错误"
-        }}</span
-      ><span v-else class="new-dot">未作答</span>
-    </div></RouterLink
-  >
+    <div v-if="showTags !== false && problem.tags.length" class="pc-tags">
+      <span v-for="tag in problem.tags.slice(0, 2)" :key="tag">#{{ tag }}</span>
+      <ArrowUpRight :size="14" aria-hidden="true" />
+    </div>
+  </RouterLink>
 </template>
-<style scoped>
-.text-preview {
-  position: relative;
-  align-items: flex-start;
-  justify-content: flex-start;
-  padding: 0 1px;
-}
-.text-preview::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 26px;
-  pointer-events: none;
-  background: linear-gradient(rgba(255, 255, 255, 0), #fff);
-}
-.card-text {
-  width: 100%;
-  max-height: 107px;
-  overflow: hidden;
-}
-.card-text :deep(.prose-figure) {
-  display: none;
-}
-.card-text-missing {
-  margin: 0;
-  color: var(--muted);
-  font-size: 11px;
-}
-</style>

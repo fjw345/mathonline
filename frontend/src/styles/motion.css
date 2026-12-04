@@ -1,0 +1,901 @@
+/* ============================================================
+   来学数学 · 动效层
+   Spring entrances, press physics, follow-through on the shell and
+   deliberate feedback for filters, progress and async state.
+   Every colour here comes from the theme tokens.
+   ============================================================ */
+
+:root {
+  --motion-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --motion-spring-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-snap: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-fast: 150ms;
+  --motion-base: 220ms;
+  --motion-enter: 560ms;
+}
+
+@keyframes m-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes m-rise-sm {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes m-card {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes m-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes m-title {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes m-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes m-bar {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes m-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-3px);
+  }
+  40% {
+    transform: translateX(3px);
+  }
+  60% {
+    transform: translateX(-2px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes m-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes m-toast-life {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes m-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes m-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes m-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes m-option {
+  0% {
+    transform: translateX(0) scale(0.995);
+  }
+  50% {
+    transform: translateX(2px) scale(1.006);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes m-count {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.4;
+  }
+  55% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* ---------- entrance choreography ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .topbar {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) backwards;
+  }
+
+  .rail {
+    animation: m-fade 460ms var(--ease) backwards;
+  }
+
+  .nav-link.is-active {
+    animation: m-fade 420ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="library"] .hero-title {
+    animation: m-title 760ms var(--motion-spring-soft) 60ms backwards;
+  }
+
+  body[data-page="library"] .hero-title em {
+    display: inline-block;
+    animation: m-rise 620ms var(--motion-spring) 220ms backwards;
+  }
+
+  body[data-page="library"] .hero-lead {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) 260ms backwards;
+  }
+
+  body[data-page="library"] .hero-actions > * {
+    animation: m-pop 480ms var(--motion-spring) backwards;
+  }
+
+  body[data-page="library"] .hero-actions > *:nth-child(1) {
+    animation-delay: 300ms;
+  }
+
+  body[data-page="library"] .hero-actions > *:nth-child(2) {
+    animation-delay: 360ms;
+  }
+
+  body[data-page="library"] .hero-actions > *:nth-child(3) {
+    animation-delay: 420ms;
+  }
+
+  body[data-page="library"] .hero-panel {
+    animation: m-card 620ms var(--motion-spring-soft) 200ms backwards;
+  }
+
+  body[data-page="library"] .hero-task {
+    animation: m-rise-sm 460ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="library"] .hero-task:nth-child(2) {
+    animation-delay: 300ms;
+  }
+
+  body[data-page="library"] .hero-task:nth-child(3) {
+    animation-delay: 360ms;
+  }
+
+  body[data-page="library"] .hero-task:nth-child(4) {
+    animation-delay: 420ms;
+  }
+
+  body[data-page="library"] .section-heading {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) 120ms backwards;
+  }
+
+  body[data-page="library"] .filter-grid > .field {
+    animation: m-rise-sm 480ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="library"] .filter-grid > .field:nth-child(1) {
+    animation-delay: 180ms;
+  }
+
+  body[data-page="library"] .filter-grid > .field:nth-child(2) {
+    animation-delay: 220ms;
+  }
+
+  body[data-page="library"] .filter-grid > .field:nth-child(3) {
+    animation-delay: 260ms;
+  }
+
+  body[data-page="library"] .filter-grid > .field:nth-child(4) {
+    animation-delay: 300ms;
+  }
+
+  body[data-page="library"] .filter-grid > .field:nth-child(5) {
+    animation-delay: 340ms;
+  }
+
+  body[data-page="library"] .filter-actions {
+    animation: m-rise-sm 480ms var(--motion-spring-soft) 380ms backwards;
+  }
+
+  body[data-page="library"] .results-caption {
+    animation: m-fade 440ms var(--ease) 260ms backwards;
+  }
+
+  .card-grid > .problem-card,
+  .card-grid > .me-card-wrap {
+    animation: m-card 480ms var(--motion-spring-soft) backwards;
+  }
+
+  .card-grid > :nth-child(1) {
+    animation-delay: 20ms;
+  }
+
+  .card-grid > :nth-child(2) {
+    animation-delay: 44ms;
+  }
+
+  .card-grid > :nth-child(3) {
+    animation-delay: 68ms;
+  }
+
+  .card-grid > :nth-child(4) {
+    animation-delay: 92ms;
+  }
+
+  .card-grid > :nth-child(5) {
+    animation-delay: 116ms;
+  }
+
+  .card-grid > :nth-child(6) {
+    animation-delay: 140ms;
+  }
+
+  .card-grid > :nth-child(n + 7) {
+    animation-delay: 164ms;
+  }
+
+  body[data-page] .page-head {
+    animation: m-rise var(--motion-enter) var(--motion-spring-soft) 20ms
+      backwards;
+  }
+
+  body[data-page] .problem-head {
+    animation: m-rise var(--motion-enter) var(--motion-spring-soft) 30ms
+      backwards;
+  }
+
+  body[data-page="problem"] .practice-filter-bar,
+  body[data-page="practice"] .practice-filter-bar,
+  body[data-page="daily"] .practice-filter-bar {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) 120ms backwards;
+  }
+
+  body[data-page="problem"] .problem-main > .paper-card,
+  body[data-page="practice"] .problem-main > .paper-card,
+  body[data-page="daily"] .problem-main > .paper-card {
+    animation: m-card 580ms var(--motion-spring-soft) 100ms backwards;
+  }
+
+  body[data-page="problem"] .problem-side > *,
+  body[data-page="practice"] .problem-side > *,
+  body[data-page="daily"] .problem-side > * {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="problem"] .problem-side > *:nth-child(1),
+  body[data-page="practice"] .problem-side > *:nth-child(1),
+  body[data-page="daily"] .problem-side > *:nth-child(1) {
+    animation-delay: 190ms;
+  }
+
+  body[data-page="problem"] .problem-side > *:nth-child(2),
+  body[data-page="practice"] .problem-side > *:nth-child(2),
+  body[data-page="daily"] .problem-side > *:nth-child(2) {
+    animation-delay: 250ms;
+  }
+
+  body[data-page="problem"] .problem-side > *:nth-child(3),
+  body[data-page="practice"] .problem-side > *:nth-child(3),
+  body[data-page="daily"] .problem-side > *:nth-child(3) {
+    animation-delay: 310ms;
+  }
+
+  body[data-page="problem"] .daily-banner,
+  body[data-page="daily"] .daily-banner {
+    animation: m-rise-sm 460ms var(--motion-spring-soft) 60ms backwards;
+  }
+
+  .empty-state {
+    animation: m-pop 420ms var(--motion-spring) 40ms backwards;
+  }
+
+  .result-banner,
+  .result-feedback {
+    animation: m-pop 380ms var(--motion-spring) backwards;
+  }
+
+  .loading-panel {
+    animation: m-breathe 1.6s ease-in-out infinite;
+  }
+
+  body[data-page="mock"] .mock-note {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) 90ms backwards;
+  }
+
+  body[data-page="mock"] .mock-toolbar {
+    animation: m-rise-sm 480ms var(--motion-spring-soft) 150ms backwards;
+  }
+
+  body[data-page="mock"] .subject-grid > .subject-card {
+    animation: m-card 560ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="mock"] .subject-grid > .subject-card:nth-child(1) {
+    animation-delay: 170ms;
+  }
+
+  body[data-page="mock"] .subject-grid > .subject-card:nth-child(2) {
+    animation-delay: 225ms;
+  }
+
+  body[data-page="mock"] .subject-grid > .subject-card:nth-child(3) {
+    animation-delay: 280ms;
+  }
+
+  body[data-page="mock"] .paper-list > .paper-row {
+    animation: m-rise-sm 460ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="mock"] .paper-list > .paper-row:nth-child(1) {
+    animation-delay: 220ms;
+  }
+
+  body[data-page="mock"] .paper-list > .paper-row:nth-child(2) {
+    animation-delay: 260ms;
+  }
+
+  body[data-page="mock"] .paper-list > .paper-row:nth-child(3) {
+    animation-delay: 300ms;
+  }
+
+  body[data-page="mock"] .paper-list > .paper-row:nth-child(n + 4) {
+    animation-delay: 340ms;
+  }
+
+  body[data-page="mock-paper"] .mock-paper-head {
+    animation: m-rise var(--motion-enter) var(--motion-spring-soft) 20ms
+      backwards;
+  }
+
+  body[data-page="mock-paper"] .mock-notice {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) 120ms backwards;
+  }
+
+  body[data-page="mock-paper"] .score-hero {
+    animation: m-card 560ms var(--motion-spring-soft) 100ms backwards;
+  }
+
+  body[data-page="mock-paper"] .score-bar-row {
+    animation: m-fade 420ms var(--ease) 220ms backwards;
+  }
+
+  body[data-page="mock-paper"] .mock-section {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) 100ms backwards;
+  }
+
+  body[data-page="me"] .profile-bar {
+    animation: m-card 560ms var(--motion-spring-soft) 30ms backwards;
+  }
+
+  body[data-page="me"] .stats-grid > .stat-card {
+    animation: m-card 520ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="me"] .stats-grid > .stat-card:nth-child(1) {
+    animation-delay: 100ms;
+  }
+
+  body[data-page="me"] .stats-grid > .stat-card:nth-child(2) {
+    animation-delay: 150ms;
+  }
+
+  body[data-page="me"] .stats-grid > .stat-card:nth-child(3) {
+    animation-delay: 200ms;
+  }
+
+  body[data-page="me"] .stats-grid > .stat-card:nth-child(4) {
+    animation-delay: 250ms;
+  }
+
+  body[data-page="me"] .me-tabs {
+    animation: m-fade 420ms var(--ease) 180ms backwards;
+  }
+
+  body[data-page="forum"] .forum-summary {
+    animation: m-rise-sm 480ms var(--motion-spring-soft) 80ms backwards;
+  }
+
+  .forum-post {
+    animation: m-rise-sm 460ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="mailbox"] .mail-list {
+    animation: m-fade 520ms var(--ease) 100ms backwards;
+  }
+
+  body[data-page="invites"] .invite-grid > * {
+    animation: m-card 560ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="invites"] .invite-grid > *:nth-child(1) {
+    animation-delay: 80ms;
+  }
+
+  body[data-page="invites"] .invite-grid > *:nth-child(2) {
+    animation-delay: 150ms;
+  }
+
+  body[data-page="invites"] .invite-grid > *:nth-child(3) {
+    animation-delay: 220ms;
+  }
+
+  .invite-step.is-done {
+    animation: m-pop 340ms var(--motion-spring) backwards;
+  }
+
+  body[data-page="admin"] .admin-tabs {
+    animation: m-fade 420ms var(--ease) 90ms backwards;
+  }
+
+  body[data-page="auth"] .auth-title {
+    animation: m-title 780ms var(--motion-spring-soft) 100ms backwards;
+  }
+
+  body[data-page="auth"] .auth-title em {
+    animation: m-fade 520ms var(--ease) 320ms backwards;
+  }
+
+  body[data-page="auth"] .auth-lead {
+    animation: m-rise-sm 520ms var(--motion-spring-soft) 280ms backwards;
+  }
+
+  body[data-page="auth"] .auth-spec > div {
+    animation: m-rise-sm 480ms var(--motion-spring-soft) backwards;
+  }
+
+  body[data-page="auth"] .auth-spec > div:nth-child(1) {
+    animation-delay: 340ms;
+  }
+
+  body[data-page="auth"] .auth-spec > div:nth-child(2) {
+    animation-delay: 390ms;
+  }
+
+  body[data-page="auth"] .auth-spec > div:nth-child(3) {
+    animation-delay: 440ms;
+  }
+
+  body[data-page="auth"] .auth-form {
+    animation: m-card 620ms var(--motion-spring-soft) 100ms backwards;
+  }
+
+  body[data-page="auth"] .auth-fields {
+    animation: m-rise-sm 480ms var(--motion-spring-soft) 220ms backwards;
+  }
+
+  .stat-card strong,
+  .big-score {
+    animation: m-pop 520ms var(--motion-spring) 120ms backwards;
+  }
+
+  .stat-card strong {
+    animation-delay: 280ms;
+  }
+
+  .bar-fill {
+    transform-origin: left center;
+    animation: m-bar 700ms var(--motion-spring-soft) backwards;
+  }
+
+  .toast {
+    animation: m-toast-in 380ms var(--motion-spring) backwards;
+  }
+
+  .toast::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--signal);
+    transform-origin: left center;
+    animation: m-toast-life 2.7s linear forwards;
+  }
+
+  .toast--error::after {
+    background: var(--danger);
+  }
+
+  .toast--ok::after {
+    background: var(--success);
+  }
+
+  dialog[open] {
+    animation: m-modal-in 320ms var(--motion-spring-soft) backwards;
+  }
+
+  dialog[open]::backdrop {
+    animation: m-backdrop-in 200ms var(--ease) backwards;
+  }
+
+  .pagination {
+    animation: m-fade 420ms var(--ease) 200ms backwards;
+  }
+
+  .option.is-selected {
+    animation: m-option 340ms var(--motion-spring);
+  }
+
+  .count-badge {
+    animation: m-count 440ms var(--motion-spring);
+  }
+}
+
+/* ---------- hover / press physics ---------- */
+.btn {
+  transition:
+    transform 200ms var(--motion-spring-soft),
+    box-shadow 220ms var(--ease),
+    background-color 160ms var(--ease),
+    border-color 160ms var(--ease),
+    color 160ms var(--ease),
+    opacity 160ms var(--ease);
+}
+
+.btn-secondary:hover {
+  transform: translateY(-1px);
+}
+
+.btn-ghost:hover {
+  transform: none;
+}
+
+.icon-btn,
+.page-btn,
+.chip {
+  transition:
+    transform 200ms var(--motion-spring-soft),
+    background-color 160ms var(--ease),
+    border-color 160ms var(--ease),
+    color 160ms var(--ease),
+    box-shadow 200ms var(--ease);
+}
+
+.icon-btn:hover {
+  transform: translateY(-1px) scale(1.03);
+}
+
+.icon-btn:active {
+  transform: scale(0.94);
+}
+
+.page-btn:hover {
+  transform: translateY(-1px);
+}
+
+.page-btn:active {
+  transform: translateY(0) scale(0.97);
+}
+
+.page-btn.is-current:hover,
+.page-btn.is-current:active {
+  transform: none;
+}
+
+.chip:hover {
+  transform: translateY(-1px);
+}
+
+.chip:active {
+  transform: translateY(0) scale(0.97);
+}
+
+.hero-task {
+  transition:
+    background-color 160ms var(--ease),
+    transform 220ms var(--motion-spring-soft);
+}
+
+.hero-task:hover {
+  transform: translateX(2px);
+}
+
+.hero-task-go {
+  transition:
+    transform 220ms var(--motion-spring-soft),
+    color 160ms var(--ease);
+}
+
+.hero-task:hover .hero-task-go {
+  transform: translateX(4px);
+}
+
+.hero-task:active {
+  transform: translateX(1px) scale(0.997);
+}
+
+.problem-card {
+  transition:
+    transform 240ms var(--motion-spring-soft),
+    box-shadow 240ms var(--ease),
+    background-color 180ms var(--ease);
+}
+
+.problem-card:hover {
+  transform: translateY(-3px);
+}
+
+.problem-card:active {
+  transform: translateY(-1px) scale(0.996);
+}
+
+.paper-row,
+.forum-post,
+.mail-item {
+  transition:
+    transform 220ms var(--motion-spring-soft),
+    box-shadow 220ms var(--ease),
+    background-color 180ms var(--ease);
+}
+
+.paper-row:hover,
+.forum-post:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--elev-raised-hover);
+}
+
+.option {
+  transition:
+    transform 180ms var(--motion-spring-soft),
+    border-color 160ms var(--ease),
+    background-color 160ms var(--ease),
+    color 160ms var(--ease);
+}
+
+.option:hover {
+  transform: translateX(2px);
+}
+
+.option:active {
+  transform: translateX(1px) scale(0.996);
+}
+
+.option-mark {
+  transition:
+    transform 240ms var(--motion-spring),
+    opacity 160ms var(--ease);
+}
+
+.segmented button {
+  transition:
+    background-color 160ms var(--ease),
+    color 160ms var(--ease),
+    transform 140ms var(--motion-spring-soft);
+}
+
+.segmented button:active {
+  transform: scale(0.97);
+}
+
+.tab::after,
+.me-tab::after,
+.admin-tab::after,
+.auth-tab::after {
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition:
+    transform 260ms var(--motion-spring-soft),
+    background-color 160ms var(--ease);
+}
+
+.me-tab.is-active::after,
+.admin-tab.is-active::after,
+.auth-tab.is-active::after {
+  transform: scaleX(1);
+}
+
+.field > label,
+.field-label {
+  transition: color 160ms var(--ease);
+}
+
+.field:focus-within > label,
+.field:focus-within > .field-label {
+  color: var(--signal);
+}
+
+.input,
+.select,
+.textarea {
+  transition:
+    border-color 160ms var(--ease),
+    box-shadow 200ms var(--ease),
+    background-color 160ms var(--ease);
+}
+
+.input[aria-invalid="true"],
+.textarea[aria-invalid="true"] {
+  animation: m-shake 360ms var(--motion-snap);
+}
+
+.toast.is-out {
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  transition:
+    opacity 160ms var(--ease),
+    transform 200ms var(--ease);
+}
+
+/* ---------- rail follow-through ---------- */
+@media (min-width: 901px) {
+  .rail {
+    transition:
+      clip-path 300ms var(--motion-spring-soft),
+      box-shadow 300ms var(--ease);
+  }
+
+  .rail-brand {
+    transition: transform 300ms var(--motion-spring-soft);
+  }
+
+  .rail .nav-link {
+    transition:
+      background-color 160ms var(--ease),
+      color 160ms var(--ease),
+      transform 200ms var(--motion-spring-soft);
+  }
+
+  .rail .nav-link:hover {
+    transform: translateX(2px);
+  }
+
+  .rail .nav-label,
+  .rail .brand-word,
+  .rail .rail-user-main,
+  .rail .rail-logout-label,
+  .rail .rail-login-label,
+  .rail .tool-label {
+    transition:
+      opacity 180ms var(--ease) 60ms,
+      transform 300ms var(--motion-spring-soft);
+  }
+
+  .rail:not(:hover):not(:focus-within) .nav-label,
+  .rail:not(:hover):not(:focus-within) .brand-word,
+  .rail:not(:hover):not(:focus-within) .rail-user-main,
+  .rail:not(:hover):not(:focus-within) .rail-logout-label,
+  .rail:not(:hover):not(:focus-within) .rail-login-label,
+  .rail:not(:hover):not(:focus-within) .tool-label {
+    transform: translateX(-3px);
+  }
+}
+
+/* ---------- small screens: keep the physics, drop the sweep ---------- */
+@media (max-width: 900px) {
+  .hero-task:hover,
+  .option:hover,
+  .chip:hover,
+  .btn:hover,
+  .icon-btn:hover,
+  .page-btn:hover,
+  .problem-card:hover,
+  .paper-row:hover,
+  .forum-post:hover {
+    transform: none;
+  }
+
+  .topbar::after {
+    display: none;
+  }
+}
+
+/* ---------- reduced motion: no entrance choreography ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+
+  .btn:hover,
+  .btn:active,
+  .icon-btn:hover,
+  .icon-btn:active,
+  .page-btn:hover,
+  .page-btn:active,
+  .chip:hover,
+  .chip:active,
+  .hero-task:hover,
+  .hero-task:active,
+  .problem-card:hover,
+  .problem-card:active,
+  .paper-row:hover,
+  .forum-post:hover,
+  .option:hover,
+  .option:active,
+  .rail .nav-link:hover {
+    transform: none;
+  }
+
+  .topbar::after {
+    display: none;
+  }
+}

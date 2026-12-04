@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowRight, ChevronDown } from "lucide-vue-next";
+import { ChevronDown } from "lucide-vue-next";
 import { api, typeName } from "../api";
 import type { KnowledgeFilterOption } from "../types";
 import {
@@ -136,193 +136,210 @@ function reset() {
 </script>
 
 <template>
-  <section
-    class="paper-card practice-filters"
-    aria-labelledby="practice-filter-heading"
-  >
-    <div class="section-heading compact">
-      <h2 id="practice-filter-heading">筛选题目</h2>
-      <button
-        v-if="locked"
-        type="button"
-        class="text-button inline"
-        :aria-expanded="advanced"
-        aria-controls="practice-filter-fields"
-        @click="advanced = !advanced"
+  <section class="practice-filters" aria-labelledby="practice-filter-heading">
+    <div class="practice-filter-bar">
+      <form
+        class="practice-filter-form"
+        @submit.prevent="canApply && emit('apply', filters)"
       >
-        <ChevronDown :size="16" />{{ advanced ? "收起条件" : "查看条件" }}
-      </button>
-    </div>
-    <p v-if="daily || pending" class="filter-explanation">
-      {{
-        daily
-          ? locked
-            ? "今日题目固定，明天可重新筛选。"
-            : "筛选后打开题目，当天不再更换。"
-          : "筛选尚未应用，当前题目和草稿保留。"
-      }}
-    </p>
-    <form @submit.prevent="canApply && emit('apply', filters)">
-      <div v-if="locked && !advanced" class="filter-selection-summary">
-        <span v-for="item in summary" :key="item" class="chip neutral">{{
-          item
-        }}</span>
-        <span v-if="!summary.length" class="chip neutral">全部题库</span>
-      </div>
-      <fieldset
-        id="practice-filter-fields"
-        v-show="!locked || advanced"
-        :disabled="busy || locked"
-        class="practice-filter-fields"
-      >
-        <legend class="sr-only">题目筛选条件</legend>
-        <div class="practice-filter-grid">
-          <label class="field"
-            >标签
-            <select :value="filters.tag || ''" @change="update('tag', $event)">
-              <option value="">不限标签</option>
-              <option
-                v-if="filters.tag && !catalog.tags.includes(filters.tag)"
-                :value="filters.tag"
-              >
-                {{ filters.tag }}
-              </option>
-              <option v-for="tag in catalog.tags" :key="tag" :value="tag">
-                {{ tag }}
-              </option>
-            </select>
-          </label>
-          <label class="field"
-            >知识点
-            <select
-              :value="filters.knowledge || ''"
-              @change="update('knowledge', $event)"
-            >
-              <option value="">不限知识点</option>
-              <option
-                v-if="filters.knowledge && !knowledgeKnown"
-                :value="filters.knowledge"
-              >
-                {{ selectedKnowledge }}（当前）
-              </option>
-              <optgroup
-                v-for="group in knowledgeGroups"
-                :key="group.domain"
-                :label="group.domain"
-              >
-                <option
-                  v-for="item in group.items"
-                  :key="item.code"
-                  :value="item.code"
-                >
-                  {{ item.name }}（{{ item.count }}）
-                </option>
-              </optgroup>
-            </select>
-          </label>
-          <label class="field"
-            >年份
-            <select
-              :value="filters.year || ''"
-              @change="update('year', $event)"
-            >
-              <option value="">全部年份</option>
-              <option
-                v-if="
-                  filters.year &&
-                  !catalog.years.map(String).includes(filters.year)
-                "
-                :value="filters.year"
-              >
-                {{ filters.year }} 年
-              </option>
-              <option
-                v-for="year in catalog.years"
-                :key="year"
-                :value="String(year)"
-              >
-                {{ year }} 年
-              </option>
-            </select>
-          </label>
-          <label class="field"
-            >题型
-            <select
-              :value="filters.type || ''"
-              @change="update('type', $event)"
-            >
-              <option value="">全部题型</option>
-              <option value="blank">填空题</option>
-              <option value="solution">解答题</option>
-              <option value="choice">选择题</option>
-            </select>
-          </label>
-        </div>
-        <label class="field practice-filter-search">
-          关键词
-          <input
-            :value="filters.q || ''"
-            maxlength="200"
-            placeholder="搜索题号、年份或标签"
-            @input="update('q', $event)"
-          />
-        </label>
-      </fieldset>
-      <div v-if="catalogError" class="form-error" role="alert">
-        {{ catalogError }}
-        <button type="button" class="text-button" @click="loadCatalog">
-          重试
-        </button>
-      </div>
-      <div class="practice-filter-actions">
-        <p v-if="!locked" class="filter-count" role="status">
-          {{
-            counting
-              ? "查询中…"
-              : countError ||
-                (count === 0
-                  ? "暂无匹配题目，请调整筛选。"
-                  : `匹配：${count ?? "—"} 道题`)
-          }}
+        <div class="filter-form-head">
+          <h2 id="practice-filter-heading">筛选题目</h2>
           <button
-            v-if="countError"
+            v-if="locked"
             type="button"
-            class="text-button"
-            @click="preview"
+            class="btn btn-ghost btn-sm"
+            :aria-expanded="advanced"
+            aria-controls="practice-filter-fields"
+            @click="advanced = !advanced"
           >
+            <ChevronDown
+              :size="16"
+              :style="{ transform: advanced ? 'rotate(180deg)' : 'none' }"
+            />{{ advanced ? "收起条件" : "查看条件" }}
+          </button>
+        </div>
+        <p v-if="daily || pending" class="filter-explanation">
+          {{
+            daily
+              ? locked
+                ? "今日题目固定，明天可重新筛选。"
+                : "筛选后打开题目，当天不再更换。"
+              : "筛选尚未应用，当前题目和草稿保留。"
+          }}
+        </p>
+        <div v-if="locked && !advanced" class="filter-selection-summary">
+          <span v-for="item in summary" :key="item" class="tag tag-ghost">{{
+            item
+          }}</span>
+          <span v-if="!summary.length" class="tag tag-ghost">全部题库</span>
+        </div>
+        <fieldset
+          id="practice-filter-fields"
+          v-show="!locked || advanced"
+          :disabled="busy || locked"
+          class="practice-filter-fields"
+        >
+          <legend class="sr-only">题目筛选条件</legend>
+          <div class="practice-filter-grid">
+            <label class="field"
+              >知识点
+              <select
+                class="select"
+                aria-label="知识点"
+                :value="filters.knowledge || ''"
+                @change="update('knowledge', $event)"
+              >
+                <option value="">不限知识点</option>
+                <option
+                  v-if="filters.knowledge && !knowledgeKnown"
+                  :value="filters.knowledge"
+                >
+                  {{ selectedKnowledge }}（当前）
+                </option>
+                <optgroup
+                  v-for="group in knowledgeGroups"
+                  :key="group.domain"
+                  :label="group.domain"
+                >
+                  <option
+                    v-for="item in group.items"
+                    :key="item.code"
+                    :value="item.code"
+                  >
+                    {{ item.name }}（{{ item.count }}）
+                  </option>
+                </optgroup>
+              </select>
+            </label>
+            <label class="field"
+              >标签
+              <select
+                class="select"
+                aria-label="标签"
+                :value="filters.tag || ''"
+                @change="update('tag', $event)"
+              >
+                <option value="">不限标签</option>
+                <option
+                  v-if="filters.tag && !catalog.tags.includes(filters.tag)"
+                  :value="filters.tag"
+                >
+                  {{ filters.tag }}
+                </option>
+                <option v-for="tag in catalog.tags" :key="tag" :value="tag">
+                  {{ tag }}
+                </option>
+              </select>
+            </label>
+            <label class="field"
+              >年份
+              <select
+                class="select"
+                aria-label="年份"
+                :value="filters.year || ''"
+                @change="update('year', $event)"
+              >
+                <option value="">全部年份</option>
+                <option
+                  v-if="
+                    filters.year &&
+                    !catalog.years.map(String).includes(filters.year)
+                  "
+                  :value="filters.year"
+                >
+                  {{ filters.year }} 年
+                </option>
+                <option
+                  v-for="year in catalog.years"
+                  :key="year"
+                  :value="String(year)"
+                >
+                  {{ year }} 年
+                </option>
+              </select>
+            </label>
+            <label class="field"
+              >题型
+              <select
+                class="select"
+                aria-label="题型"
+                :value="filters.type || ''"
+                @change="update('type', $event)"
+              >
+                <option value="">全部题型</option>
+                <option value="blank">填空题</option>
+                <option value="solution">解答题</option>
+                <option value="choice">选择题</option>
+              </select>
+            </label>
+          </div>
+          <label class="field practice-filter-search"
+            >关键词
+            <input
+              class="input"
+              :value="filters.q || ''"
+              maxlength="200"
+              placeholder="搜索题号、年份、标签或题面"
+              @input="update('q', $event)"
+            />
+          </label>
+        </fieldset>
+        <div v-if="catalogError" class="form-error" role="alert">
+          {{ catalogError }}
+          <button type="button" class="text-btn" @click="loadCatalog">
             重试
           </button>
-        </p>
-        <p v-else class="filter-count">
-          {{ opened ? "今日题目已打开" : "今日题目已分配" }}
-        </p>
-        <div class="inline">
-          <button
-            v-if="!locked"
-            type="button"
-            class="text-button"
-            :disabled="busy"
-            @click="reset"
-          >
-            重置条件
-          </button>
-          <button
-            v-if="!daily || !opened"
-            class="button primary"
-            :disabled="!canApply"
-          >
-            {{
-              busy
-                ? "正在准备…"
-                : daily
-                  ? locked
-                    ? "继续今日题目"
-                    : "打开今日题目"
-                  : "应用筛选"
-            }}<ArrowRight :size="16" />
-          </button>
         </div>
-      </div>
-    </form>
+        <div class="practice-filter-actions">
+          <p v-if="!locked" class="filter-count" role="status">
+            {{
+              counting
+                ? "正在匹配…"
+                : countError ||
+                  (count === 0
+                    ? "暂无匹配题目，请调整筛选。"
+                    : `当前条件匹配 ${count ?? "—"} 道题`)
+            }}
+            <button
+              v-if="countError"
+              type="button"
+              class="text-btn"
+              @click="preview"
+            >
+              重试
+            </button>
+          </p>
+          <p v-else class="filter-count">
+            {{ opened ? "今日题目已打开" : "今日题目已分配" }}
+          </p>
+          <div class="filter-actions">
+            <button
+              v-if="!locked"
+              type="button"
+              class="btn btn-ghost"
+              :disabled="busy"
+              @click="reset"
+            >
+              重置条件
+            </button>
+            <button
+              v-if="!daily || !opened"
+              class="btn btn-primary"
+              :disabled="!canApply"
+            >
+              {{
+                busy
+                  ? "正在准备…"
+                  : daily
+                    ? locked
+                      ? "继续今日题目"
+                      : "按此范围开始"
+                    : "应用筛选"
+              }}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
   </section>
 </template>

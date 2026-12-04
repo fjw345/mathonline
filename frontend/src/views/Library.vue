@@ -1,18 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import {
-  ArrowRight,
-  Shuffle,
-  Search,
-  ChevronLeft,
-  ChevronRight,
-  BookOpen,
-  Target,
-} from "lucide-vue-next";
+import { ArrowRight, Search } from "lucide-vue-next";
 import { api, typeName } from "../api";
 import type { KnowledgeFilterOption, Problem } from "../types";
 import ProblemCard from "../components/ProblemCard.vue";
+import Pagination from "../components/Pagination.vue";
+
 const router = useRouter();
 const catalog = ref({
   total: 0,
@@ -40,6 +34,17 @@ const knowledgeGroups = computed(() => {
   }
   return groups;
 });
+const pages = computed(() => Math.max(1, Math.ceil(total.value / 12)));
+const filtering = computed(
+  () =>
+    !!(
+      tag.value ||
+      knowledge.value ||
+      year.value ||
+      type.value ||
+      search.value
+    ),
+);
 let requestId = 0;
 let controller: AbortController | undefined;
 function params() {
@@ -115,106 +120,68 @@ function random() {
   p.delete("page");
   router.push("/practice?" + p);
 }
+function dailyRoute() {
+  const p = params();
+  p.delete("page");
+  const query = p.toString();
+  return "/daily" + (query ? "?" + query : "");
+}
+function pageChange(next: number) {
+  page.value = next;
+}
 </script>
+
 <template>
   <section class="library-hero">
     <div class="hero-copy">
-      <h1>别样的数学♂练习大战</h1>
-      <p>选择题目，提交作答，核对答案。</p>
+      <h1 class="hero-title">别样的数学<br /><em>♂练习大战</em></h1>
+      <p class="hero-lead">按知识点、年份和题型筛题，或直接随机练一道。</p>
       <div class="hero-actions">
-        <RouterLink :to="'/daily?' + params()" class="button primary"
-          >每日一题 <ArrowRight :size="17" /></RouterLink
-        ><button class="button ghost" @click="random">
-          <Shuffle :size="17" />随机练习
-        </button>
-        <RouterLink to="/mock" class="button ghost"
-          ><Target :size="17" />考试预测</RouterLink
-        >
+        <RouterLink :to="dailyRoute()" class="btn btn-primary"
+          >每日一题 <ArrowRight :size="16" /></RouterLink
+        ><button class="btn btn-secondary" type="button" @click="random">
+          随机练习</button
+        ><RouterLink to="/mock" class="btn btn-ghost">考试预测</RouterLink>
       </div>
     </div>
-    <div class="math-art" aria-hidden="true">
-      <svg viewBox="0 0 370 250">
-        <defs>
-          <pattern
-            id="grid"
-            width="24"
-            height="24"
-            patternUnits="userSpaceOnUse"
-          >
-            <circle cx="1" cy="1" r="1" fill="#c6d6cc" />
-          </pattern>
-        </defs>
-        <rect width="370" height="250" fill="url(#grid)" />
-        <path d="M40 200 H330 M80 220 V25" stroke="#a7bdb0" fill="none" />
-        <path
-          d="M45 187 C90 190 121 191 150 167 C179 143 210 100 240 89 S296 79 321 45"
-          stroke="#316959"
-          stroke-width="2.5"
-          fill="none"
-        />
-        <path
-          d="M150 167 V200 M240 89 V200"
-          stroke="#86a897"
-          stroke-dasharray="4 5"
-        />
-        <path
-          d="M150 200 V167 C179 143 210 100 240 89 V200Z"
-          fill="#316959"
-          opacity=".1"
-        />
-        <circle cx="240" cy="89" r="5" fill="#316959" />
-        <text
-          x="176"
-          y="53"
-          fill="#315c4f"
-          font-family="Georgia"
-          font-size="38"
-          font-style="italic"
-        >
-          ∫
-        </text>
-        <g fill="#315c4f" font-family="Georgia" font-style="italic">
-          <text x="197" y="26" font-size="15">b</text>
-          <text x="184" y="68" font-size="15">a</text>
-          <text x="211" y="49" font-size="27">f(x) dx</text>
-        </g>
-        <g
-          fill="#7f968a"
-          font-family="Georgia"
-          font-size="16"
-          font-style="italic"
-          text-anchor="middle"
-        >
-          <text x="150" y="220">a</text>
-          <text x="240" y="220">b</text>
-        </g>
-        <text
-          x="300"
-          y="230"
-          fill="#7f968a"
-          font-family="Georgia"
-          font-size="15"
-        >
-          x
-        </text>
-      </svg>
-    </div>
+    <aside class="hero-panel" aria-label="今日训练入口">
+      <div class="hero-panel-head"><span class="eyebrow">今日训练</span></div>
+      <RouterLink class="hero-task" :to="dailyRoute()">
+        <span class="hero-task-body">
+          <strong>每日一题</strong>
+          <small>当天固定一道，完成核对后打卡</small>
+        </span>
+        <span class="hero-task-go" aria-hidden="true">→</span>
+      </RouterLink>
+      <button class="hero-task" type="button" @click="random">
+        <span class="hero-task-body">
+          <strong>随机练习</strong>
+          <small>按当前筛选抽题，草稿自动保留</small>
+        </span>
+        <span class="hero-task-go" aria-hidden="true">→</span>
+      </button>
+      <RouterLink class="hero-task" to="/mock">
+        <span class="hero-task-body">
+          <strong>考试预测</strong>
+          <small>按往年结构组一张可作答的模拟卷</small>
+        </span>
+        <span class="hero-task-go" aria-hidden="true">→</span>
+      </RouterLink>
+    </aside>
   </section>
-  <section class="library-section">
+
+  <section class="library-section" aria-labelledby="bankTitle">
     <div class="section-heading">
-      <div>
-        <h2>
-          题库 <span class="count">{{ catalog.total }}</span>
-        </h2>
-      </div>
-      <span class="collection-note">
-        历史北交期末/CMC非数/考研数学真题集合
-      </span>
+      <h2 id="bankTitle">
+        题库 <span class="count">{{ catalog.total }}</span>
+      </h2>
+      <p>历史北交期末 / CMC 非数 / 考研数学真题集合</p>
     </div>
-    <form class="filter-bar" @submit.prevent="doSearch">
-      <label class="library-tag-filter">
-        <span class="sr-only">知识点</span>
-        <select v-model="knowledge">
+
+    <form class="filter-grid" role="search" @submit.prevent="doSearch">
+      <label class="field">
+        知识点
+        <select v-model="knowledge" class="select" aria-label="知识点">
           <option value="">全部知识点</option>
           <optgroup
             v-for="group in knowledgeGroups"
@@ -231,25 +198,27 @@ function random() {
           </optgroup>
         </select>
       </label>
-      <label class="library-tag-filter">
-        <span class="sr-only">标签</span>
-        <select v-model="tag">
+      <label class="field">
+        标签
+        <select v-model="tag" class="select" aria-label="标签">
           <option value="">全部标签</option>
           <option v-for="value in catalog.tags" :key="value" :value="value">
             {{ value }}
           </option>
-        </select> </label
-      ><label
-        ><span class="sr-only">年份</span
-        ><select v-model="year">
+        </select>
+      </label>
+      <label class="field">
+        年份
+        <select v-model="year" class="select" aria-label="年份">
           <option value="">全部年份</option>
           <option v-for="y in catalog.years" :key="y" :value="String(y)">
             {{ y }} 年
           </option>
-        </select></label
-      ><label
-        ><span class="sr-only">题型</span
-        ><select v-model="type">
+        </select>
+      </label>
+      <label class="field">
+        题型
+        <select v-model="type" class="select" aria-label="题型">
           <option value="">全部题型</option>
           <option
             v-for="t in ['blank', 'solution', 'choice']"
@@ -258,61 +227,63 @@ function random() {
           >
             {{ typeName(t) }}
           </option>
-        </select></label
-      >
-      <div class="search-field">
-        <Search :size="17" /><input
-          v-model="search"
-          aria-label="搜索题号、年份或标签"
-          placeholder="搜索题号、年份或标签"
-        /><button type="submit" class="icon-button" aria-label="搜索">
-          <ArrowRight :size="16" />
+        </select>
+      </label>
+      <label class="field">
+        关键词
+        <span class="search-field">
+          <Search :size="16" />
+          <input
+            v-model="search"
+            class="input"
+            maxlength="200"
+            placeholder="标题、题号、标签或题面"
+            autocomplete="off"
+          />
+        </span>
+      </label>
+      <div class="filter-actions">
+        <button type="submit" class="btn btn-primary">应用筛选</button>
+        <button type="button" class="btn btn-secondary" @click="reset">
+          重置
         </button>
       </div>
     </form>
+
     <div class="results-caption">
       <span
-        >共 {{ total }} 道题目<span class="separator">·</span
-        >填空题、解答题需自检</span
+        >共 {{ total }} 道题<template v-if="filtering"> · 已筛选</template
+        ><template v-else> · 填空题与解答题提交后需核对</template></span
       >
-      <div class="inline">
-        <RouterLink :to="'/daily?' + params()" class="text-button"
-          >每日一题</RouterLink
-        ><button class="text-button" @click="random">随机练习</button
-        ><button class="text-button" @click="reset">重置</button>
+      <div class="results-actions">
+        <button v-if="filtering" type="button" @click="reset">清空筛选</button>
+        <RouterLink :to="dailyRoute()" class="text-btn">每日一题</RouterLink>
+        <button type="button" class="text-btn" @click="random">随机练习</button>
       </div>
     </div>
-    <div v-if="error" class="empty-state">
-      <p>{{ error }}</p>
-      <button class="button" @click="load">重新加载</button>
+
+    <div v-if="error" class="empty-state" role="alert">
+      <span class="empty-mark" aria-hidden="true">!</span>
+      <h2 class="empty-title">题库暂时无法加载</h2>
+      <p class="empty-copy">{{ error }}</p>
+      <button class="btn btn-primary" type="button" @click="load">
+        重新加载
+      </button>
     </div>
     <div v-else-if="loading" class="card-grid" aria-label="加载题库中">
       <div v-for="n in 6" :key="n" class="skeleton-card"></div>
     </div>
     <div v-else-if="!items.length" class="empty-state">
-      <BookOpen :size="32" />
-      <h3>暂无匹配题目</h3>
-      <p>请调整筛选条件。</p>
-      <button class="button" @click="reset">查看全部题目</button>
+      <span class="empty-mark" aria-hidden="true">∅</span>
+      <h2 class="empty-title">暂无匹配题目</h2>
+      <p class="empty-copy">换个知识点或关键词试试。</p>
+      <button class="btn btn-primary" type="button" @click="reset">
+        查看全部题目
+      </button>
     </div>
     <div v-else class="card-grid">
       <ProblemCard v-for="p in items" :key="p.id" :problem="p" />
     </div>
-    <div v-if="total > 12" class="pagination">
-      <button
-        class="button small"
-        :disabled="page === 1 || loading"
-        @click="page--"
-      >
-        <ChevronLeft :size="16" />上一页</button
-      ><span>{{ page }} / {{ Math.ceil(total / 12) }}</span
-      ><button
-        class="button small"
-        :disabled="page >= Math.ceil(total / 12) || loading"
-        @click="page++"
-      >
-        下一页<ChevronRight :size="16" />
-      </button>
-    </div>
+    <Pagination :page="page" :pages="pages" @change="pageChange" />
   </section>
 </template>

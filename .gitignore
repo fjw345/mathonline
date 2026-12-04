@@ -77,3 +77,6 @@ desktop.ini
 *~
 .idea/
 .vscode/
+.agents/
+docs/ui-refactor/
+tmp/

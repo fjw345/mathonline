@@ -50,13 +50,15 @@ async function copyDetails() {
 </script>
 
 <template>
-  <section v-if="failure" class="paper-card page-failure" role="alert">
+  <section v-if="failure" class="page-failure" role="alert">
     <h1>页面暂时无法显示</h1>
     <p>请重试；仍有问题时，将错误信息发给管理员。</p>
     <div class="inline">
-      <button class="button primary" @click="retry">重新打开</button>
-      <button class="button" @click="copyDetails">复制错误信息</button>
-      <RouterLink to="/" class="text-button">返回题库</RouterLink>
+      <button class="btn btn-primary" @click="retry">重新打开</button>
+      <button class="btn btn-secondary" @click="copyDetails">
+        复制错误信息
+      </button>
+      <RouterLink to="/" class="btn btn-ghost">返回题库</RouterLink>
     </div>
     <p v-if="copyStatus" role="status">{{ copyStatus }}</p>
     <details :open="detailsOpen">
@@ -65,30 +67,9 @@ async function copyDetails() {
         ref="detailsInput"
         :value="failure"
         readonly
-        rows="10"
         aria-label="错误详情"
       ></textarea>
     </details>
   </section>
   <div v-else :key="attempt"><slot /></div>
 </template>
-
-<style scoped>
-.page-failure {
-  overflow-wrap: anywhere;
-}
-.page-failure .inline {
-  flex-wrap: wrap;
-}
-.page-failure details {
-  margin-top: 20px;
-}
-.page-failure summary {
-  cursor: pointer;
-  margin-bottom: 12px;
-}
-.page-failure textarea {
-  width: 100%;
-  font-size: 12px;
-}
-</style>

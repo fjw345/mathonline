@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { api, toast, write } from "../api";
 import type { Announcement } from "../types";
+import Pagination from "./Pagination.vue";
+
 const rows = ref<Announcement[]>([]);
 const title = ref("");
 const body = ref("");
@@ -12,6 +14,9 @@ const error = ref("");
 const page = ref(1);
 const total = ref(0);
 let sequence = 0;
+
+const pages = computed(() => Math.max(1, Math.ceil(total.value / 12)));
+
 async function load() {
   const seq = ++sequence;
   loading.value = true;
@@ -81,18 +86,23 @@ async function hide(row: Announcement) {
     busy.value = false;
   }
 }
-async function move(delta: number) {
-  page.value += delta;
+async function turn(next: number) {
+  page.value = next;
   await load();
 }
 </script>
+
 <template>
   <section class="paper-card">
     <h2>{{ editing ? "编辑更新" : "发布更新" }}</h2>
-    <form @submit.prevent="save(true)">
+    <p class="small-text muted" style="margin-top: 6px">
+      更新信箱按账号和公告版本记录已读；修改内容后重新变未读。
+    </p>
+    <form class="announcement-form" @submit.prevent="save(true)">
       <label class="field"
         >标题<input
           v-model.trim="title"
+          class="input"
           maxlength="100"
           required
           :disabled="busy"
@@ -100,17 +110,17 @@ async function move(delta: number) {
       <label class="field"
         >更新内容<textarea
           v-model="body"
-          rows="6"
+          class="textarea"
           maxlength="10000"
           required
           :disabled="busy"
         ></textarea>
       </label>
-      <div class="inline">
-        <button class="button primary" :disabled="busy">发布</button>
+      <div class="filter-actions">
+        <button class="btn btn-primary" :disabled="busy">发布</button>
         <button
           type="button"
-          class="button"
+          class="btn btn-secondary"
           :disabled="busy || !title.trim() || !body.trim()"
           @click="save(false)"
         >
@@ -119,7 +129,7 @@ async function move(delta: number) {
         <button
           v-if="editing"
           type="button"
-          class="text-button"
+          class="btn btn-ghost"
           :disabled="busy"
           @click="reset"
         >
@@ -129,7 +139,7 @@ async function move(delta: number) {
     </form>
   </section>
   <div v-if="error" class="form-error" role="alert">
-    {{ error }} <button class="text-button" @click="load">重试</button>
+    {{ error }} <button class="text-btn" @click="load">重试</button>
   </div>
   <p v-if="loading" class="muted" role="status">加载中…</p>
   <article
@@ -139,20 +149,21 @@ async function move(delta: number) {
   >
     <h3>
       {{ row.title }}
-      <span class="chip neutral">{{
+      <span class="tag tag-ghost">{{
         row.published ? "已发布" : "草稿／已隐藏"
       }}</span>
     </h3>
     <p class="preserve-text">{{ row.body }}</p>
     <div class="inline">
       <button
-        class="text-button"
+        class="btn btn-secondary btn-sm"
         :disabled="busy || loading"
         @click="edit(row)"
       >
-        编辑</button
-      ><button
-        class="text-button"
+        编辑
+      </button>
+      <button
+        class="btn btn-ghost btn-sm"
         :disabled="busy || loading"
         @click="hide(row)"
       >
@@ -160,28 +171,5 @@ async function move(delta: number) {
       </button>
     </div>
   </article>
-  <div class="inline">
-    <button
-      class="button"
-      :disabled="busy || loading || page === 1"
-      @click="move(-1)"
-    >
-      上一页</button
-    ><span>{{ page }} / {{ Math.max(1, Math.ceil(total / 12)) }}</span
-    ><button
-      class="button"
-      :disabled="busy || loading || page * 12 >= total"
-      @click="move(1)"
-    >
-      下一页
-    </button>
-  </div>
+  <Pagination :page="page" :pages="pages" @change="turn" />
 </template>
-<style scoped>
-.announcement-row {
-  overflow-wrap: anywhere;
-}
-.inline {
-  flex-wrap: wrap;
-}
-</style>
