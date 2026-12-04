@@ -456,15 +456,19 @@ onBeforeUnmount(() => {
       </div>
       <div class="english-paper-head-side">
         <template v-if="submitted && section.progress">
-          <span class="english-score-pill">
+          <span
+            v-if="section.progress.max_score > 0"
+            class="english-score-pill"
+          >
             {{ section.progress.score
-            }}<small
-              >/{{
-                section.progress.max_score || section.question_count
-              }}</small
-            >
+            }}<small>/{{ section.progress.max_score }}</small>
           </span>
-          <span class="english-score-caption">本次得分</span>
+          <span v-else class="english-draft-pill">已完成</span>
+          <span class="english-score-caption">
+            {{
+              section.progress.max_score > 0 ? "本次得分" : "主观题不自动判分"
+            }}
+          </span>
         </template>
         <span
           v-else-if="section.progress?.status === 'draft'"
