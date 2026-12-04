@@ -162,7 +162,11 @@ def _english_paragraphs(text):
         cjk = len(re.findall(r"[\u4e00-\u9fff]", block))
         if cjk > max(6, len(block) * 0.15):
             continue
-        paragraphs.append(re.sub(r"\s+", " ", block))
+        cleaned = re.sub(r"\s*·\s*$", "", block).strip()
+        # Writing samples carry superscript comment numbers (…dimensions.3).
+        cleaned = re.sub(r"(?<=[.!?\"”])\s*\d+\s*$", "", cleaned).strip()
+        if cleaned:
+            paragraphs.append(re.sub(r"\s+", " ", cleaned))
     return "\n\n".join(paragraphs)
 
 
