@@ -27,6 +27,9 @@ JSON_FIELDS = {
     "profile",
     "items",
     "knowledge_summary",
+    "options",
+    "bank",
+    "answers",
 }
 BOOL_FIELDS = {
     "multiple",
@@ -70,12 +73,18 @@ TABLES = {
     "announcement_reads",
     "invite_codes",
     "invite_registrations",
+    "exam_papers",
+    "exam_sections",
+    "exam_questions",
+    "exam_question_answers",
+    "exam_attempts",
 }
 PRIMARY = {
     "problem_answers": "problem_id",
     "problem_rubrics": "problem_id",
     "local_sessions": "token_hash",
     "user_ai_keys": "user_id",
+    "exam_question_answers": "question_id",
 }
 
 

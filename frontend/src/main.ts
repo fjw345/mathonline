@@ -9,11 +9,17 @@ import Admin from "./views/Admin.vue";
 import "./styles/theme.css";
 import "./styles/pages.css";
 import "./styles/motion.css";
+import "./styles/english.css";
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: "/", component: Library },
     { path: "/problems/:id", component: Problem },
+    { path: "/english", component: () => import("./views/English.vue") },
+    {
+      path: "/english/:id",
+      component: () => import("./views/EnglishSection.vue"),
+    },
     { path: "/practice", component: Problem },
     { path: "/daily", component: Problem },
     { path: "/mock", component: () => import("./views/Mock.vue") },

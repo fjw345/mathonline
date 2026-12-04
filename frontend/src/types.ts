@@ -355,3 +355,109 @@ export interface Variant {
   correct_options?: string[];
   explanation?: string;
 }
+
+export interface EnglishAudio {
+  url: string;
+  start_ms: number;
+  end_ms: number | null;
+}
+
+export interface EnglishAttemptSummary {
+  status: "draft" | "submitted";
+  score: number;
+  max_score: number;
+  best_score: number | null;
+  revision?: number;
+  submitted_at: string | null;
+}
+
+export interface EnglishSectionSummary {
+  id: string;
+  paper_id: string;
+  paper_title: string;
+  level: "cet4" | "cet6";
+  level_name: string;
+  level_short: string;
+  exam_date: string;
+  paper_no: number;
+  kind: string;
+  kind_name: string;
+  part: string;
+  part_name: string;
+  title: string;
+  subtitle: string;
+  question_count: number;
+  score: number;
+  audio: EnglishAudio | null;
+  progress: EnglishAttemptSummary | null;
+}
+
+export interface EnglishOption {
+  key: string;
+  text: string;
+}
+
+export interface EnglishQuestion {
+  id: string;
+  number: number;
+  stem: string;
+  options: EnglishOption[];
+  answer_kind: "choice" | "text";
+  score: number;
+}
+
+export interface EnglishAnswerDetail {
+  number: number;
+  question_id: string;
+  selected: string[];
+  answer_kind: "choice" | "text";
+  correct: boolean | null;
+  correct_options: string[];
+  answer_text: string;
+  explanation: string;
+  score: number;
+}
+
+export interface EnglishSectionDetail extends EnglishSectionSummary {
+  instructions: string;
+  passage_title: string;
+  passage_text: string;
+  bank: EnglishOption[];
+  questions: EnglishQuestion[];
+  saved_answers: Record<string, string[]>;
+  answers: EnglishAnswerDetail[] | null;
+  transcript: string;
+}
+
+export interface EnglishTypeOption {
+  code: string;
+  name: string;
+  short: string;
+  part: string;
+  count: number;
+}
+
+export interface EnglishCatalog {
+  total_papers: number;
+  total_sections: number;
+  total_questions: number;
+  practiced_sections: number;
+  levels: { code: string; name: string; short: string; count: number }[];
+  parts: { code: string; name: string; count: number }[];
+  types: EnglishTypeOption[];
+  years: { value: string; label: string; count: number }[];
+  papers: {
+    id: string;
+    level: string;
+    level_short: string;
+    exam_date: string;
+    paper_no: number;
+    title: string;
+    section_count: number;
+    question_count: number;
+  }[];
+}
+
+export interface EnglishAttemptItem extends EnglishSectionSummary {
+  progress: EnglishAttemptSummary;
+}

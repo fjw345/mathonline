@@ -27,6 +27,7 @@ from . import (
     ai,
     analysis,
     config,
+    english,
     grading,
     mockexam,
     outreach,
@@ -2241,6 +2242,196 @@ def invite_resource_link(request: Request, response: Response):
 @app.get("/api/v1/me/resources/download")
 def download_invite_resource(request: Request):
     return outreach.download_resource(store, current_user(request))
+
+
+def exam_section_or_404(sid):
+    section = store.get("exam_sections", id=sid)
+    paper = (
+        store.get("exam_papers", id=section["paper_id"]) if section else None
+    )
+    if not section or not paper or paper["status"] != "published":
+        raise HTTPException(404, "试题不存在或已下架。")
+    return section, paper
+
+
+def exam_questions(section):
+    return sorted(
+        store.list("exam_questions", section_id=section["id"]),
+        key=lambda q: q["order_index"],
+    )
+
+
+def exam_answers(questions):
+    wanted = {question["id"] for question in questions}
+    return [
+        answer
+        for answer in store.list("exam_question_answers")
+        if answer["question_id"] in wanted
+    ]
+
+
+@app.get("/api/v1/english/catalog")
+def english_catalog(request: Request):
+    user = current_user(request, False)
+    return english.catalog(store, user)
+
+
+@app.get("/api/v1/english/sections")
+def english_sections(
+    request: Request,
+    level: Literal["", "cet4", "cet6"] = "",
+    kind: str = Query(default="", max_length=40),
+    year: str = Query(default="", max_length=7),
+    q: str = Query(default="", max_length=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=12, ge=1, le=30),
+):
+    if kind and kind not in english.KINDS:
+        raise HTTPException(404, "题型不存在。")
+    user = current_user(request, False)
+    return english.section_page(
+        store,
+        user,
+        level=level,
+        kind=kind,
+        year=year,
+        q=q,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@app.get("/api/v1/english/sections/{sid}")
+def english_section(sid: str, request: Request):
+    section, paper = exam_section_or_404(sid)
+    questions = exam_questions(section)
+    user = current_user(request, False)
+    attempt = (
+        store.get("exam_attempts", user_id=user["id"], section_id=sid)
+        if user
+        else None
+    )
+    return english.section_detail(
+        section, paper, questions, exam_answers(questions), attempt
+    )
+
+
+@app.put("/api/v1/english/sections/{sid}/draft")
+def save_english_draft(sid: str, body: ExamAnswers, request: Request):
+    user = current_user(request)
+    section, paper = exam_section_or_404(sid)
+    questions = exam_questions(section)
+    try:
+        cleaned = english.normalize_answers(body.answers, questions, section["bank"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    prior = store.get(
+        "exam_attempts", user_id=user["id"], section_id=section["id"]
+    )
+    if prior and prior["status"] == "submitted":
+        raise HTTPException(409, "本组已提交，请先点击“再做一次”再保存草稿。")
+    if prior and body.revision is not None and prior["revision"] != body.revision:
+        raise HTTPException(409, "本组已在其他页面更新，请刷新后继续。")
+    row = english.new_attempt(user, section, questions, [], prior)
+    row["answers"] = cleaned
+    store.put("exam_attempts", row)
+    return english.attempt_payload(row)
+
+
+@app.post("/api/v1/english/sections/{sid}/submit")
+def submit_english_section(sid: str, body: ExamAnswers, request: Request):
+    user = current_user(request)
+    section, paper = exam_section_or_404(sid)
+    questions = exam_questions(section)
+    try:
+        cleaned = english.normalize_answers(body.answers, questions, section["bank"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    prior = store.get(
+        "exam_attempts", user_id=user["id"], section_id=section["id"]
+    )
+    if prior and body.revision is not None and prior["revision"] != body.revision:
+        raise HTTPException(409, "本组已在其他页面更新，请刷新后继续。")
+    retake = bool(prior and prior["status"] == "submitted")
+    row = prior or english.new_attempt(user, section, questions, [], prior)
+    row["answers"] = cleaned
+    answer_rows = exam_answers(questions)
+    graded = english.apply_submission(row, questions, answer_rows, retake=retake)
+    store.put("exam_attempts", row)
+    payload = english.section_detail(
+        section, paper, questions, answer_rows, row
+    )
+    payload["result"] = graded
+    return payload
+
+
+@app.post("/api/v1/english/sections/{sid}/retry")
+def retry_english_section(sid: str, request: Request):
+    user = current_user(request)
+    section, paper = exam_section_or_404(sid)
+    questions = exam_questions(section)
+    prior = store.get(
+        "exam_attempts", user_id=user["id"], section_id=section["id"]
+    )
+    if not prior or prior["status"] != "submitted":
+        raise HTTPException(409, "本组还没有提交记录。")
+    row = english.new_attempt(user, section, questions, [], prior)
+    row["attempt_no"] = (prior.get("attempt_no") or 1) + 1
+    store.put("exam_attempts", row)
+    return english.section_detail(
+        section, paper, questions, exam_answers(questions), row
+    )
+
+
+@app.get("/api/v1/english/attempts")
+def english_attempts(request: Request, page: int = Query(default=1, ge=1)):
+    user = current_user(request)
+    page_size = 20
+    rows = [
+        attempt
+        for attempt in store.list("exam_attempts", user_id=user["id"])
+        if attempt["status"] == "submitted"
+    ]
+    rows.sort(key=lambda row: row.get("submitted_at") or "", reverse=True)
+    total = len(rows)
+    start = (page - 1) * page_size
+    sections = {s["id"]: s for s in store.list("exam_sections")}
+    papers = {p["id"]: p for p in store.list("exam_papers")}
+    items = []
+    for attempt in rows[start : start + page_size]:
+        section = sections.get(attempt["section_id"])
+        paper = papers.get(section["paper_id"]) if section else None
+        if not section or not paper or paper["status"] != "published":
+            continue
+        item = english.section_summary(section, paper, attempt)
+        item["progress"] = english.public_attempt(attempt)
+        items.append(item)
+    return {"total": total, "page": page, "page_size": page_size, "items": items}
+
+
+@app.get("/api/v1/english/audio/{pid}")
+def english_audio(pid: str):
+    paper = store.get("exam_papers", id=pid)
+    if not paper or paper["status"] != "published" or not paper["audio_asset_id"]:
+        raise HTTPException(404, "听力音频不存在。")
+    asset = store.get("media_assets", id=paper["audio_asset_id"])
+    if not asset or asset.get("purpose") != "exam_audio":
+        raise HTTPException(404, "听力音频不存在。")
+    if config.MODE == "supabase":
+        data = store.request(
+            "POST",
+            f"/storage/v1/object/sign/{config.BUCKET}/{asset['path']}",
+            json={"expiresIn": 3600},
+        )
+        return RedirectResponse(config.SB_URL + "/storage/v1" + data["signedURL"])
+    path = config.ROOT / "data" / "assets" / asset["path"]
+    if not path.is_file():
+        raise HTTPException(404, "听力音频文件缺失，请联系管理员。")
+    return FileResponse(
+        path,
+        media_type=asset["content_type"],
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 # Built SPA is served by FastAPI for one-command local use. API routes stay first.

@@ -211,3 +211,89 @@ CREATE TABLE IF NOT EXISTS user_ai_keys (
  updated_at TEXT NOT NULL
 );
 
+-- 英语四六级真题：一张卷拆成若干“答题组”。一组共用一段文章或一段听力音频，
+-- 组内保留原卷题号；答案单独存放，提交前不下发。
+CREATE TABLE IF NOT EXISTS exam_papers (
+ id TEXT PRIMARY KEY,
+ level TEXT NOT NULL CHECK(level IN ('cet4','cet6')),
+ exam_date TEXT NOT NULL,
+ paper_no INTEGER NOT NULL CHECK(paper_no BETWEEN 1 AND 9),
+ title TEXT NOT NULL,
+ audio_asset_id TEXT REFERENCES media_assets(id),
+ source_note TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('draft','published','archived')),
+ version INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL,
+ UNIQUE(level,exam_date,paper_no)
+);
+CREATE INDEX IF NOT EXISTS exam_papers_feed ON exam_papers(status,exam_date DESC,paper_no);
+
+CREATE TABLE IF NOT EXISTS exam_sections (
+ id TEXT PRIMARY KEY,
+ paper_id TEXT NOT NULL REFERENCES exam_papers(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL CHECK(kind IN (
+  'writing','listening_news','listening_conversation','listening_passage',
+  'banked_cloze','matching','careful_reading','translation'
+ )),
+ title TEXT NOT NULL,
+ subtitle TEXT NOT NULL DEFAULT '',
+ instructions TEXT NOT NULL DEFAULT '',
+ passage_title TEXT NOT NULL DEFAULT '',
+ passage_text TEXT NOT NULL DEFAULT '',
+ bank TEXT NOT NULL DEFAULT '[]',
+ transcript TEXT NOT NULL DEFAULT '',
+ audio_start_ms INTEGER,
+ audio_end_ms INTEGER,
+ question_count INTEGER NOT NULL DEFAULT 0,
+ score REAL NOT NULL DEFAULT 0,
+ order_index INTEGER NOT NULL,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL,
+ UNIQUE(paper_id,order_index)
+);
+CREATE INDEX IF NOT EXISTS exam_sections_kind ON exam_sections(kind,paper_id);
+CREATE INDEX IF NOT EXISTS exam_sections_paper ON exam_sections(paper_id,order_index);
+
+CREATE TABLE IF NOT EXISTS exam_questions (
+ id TEXT PRIMARY KEY,
+ section_id TEXT NOT NULL REFERENCES exam_sections(id) ON DELETE CASCADE,
+ number INTEGER NOT NULL CHECK(number BETWEEN 1 AND 999),
+ stem TEXT NOT NULL DEFAULT '',
+ options TEXT NOT NULL DEFAULT '[]',
+ answer_kind TEXT NOT NULL DEFAULT 'choice' CHECK(answer_kind IN ('choice','text')),
+ score REAL NOT NULL DEFAULT 1,
+ order_index INTEGER NOT NULL,
+ created_at TEXT NOT NULL,
+ UNIQUE(section_id,number),
+ UNIQUE(section_id,order_index)
+);
+CREATE INDEX IF NOT EXISTS exam_questions_section ON exam_questions(section_id,order_index);
+
+CREATE TABLE IF NOT EXISTS exam_question_answers (
+ question_id TEXT PRIMARY KEY REFERENCES exam_questions(id) ON DELETE CASCADE,
+ correct_options TEXT NOT NULL DEFAULT '[]',
+ answer_text TEXT NOT NULL DEFAULT '',
+ explanation TEXT NOT NULL DEFAULT ''
+);
+
+-- 一人一组一行：草稿、提交结果和最好成绩共存；重做只清空本次答案。
+CREATE TABLE IF NOT EXISTS exam_attempts (
+ id TEXT PRIMARY KEY,
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ section_id TEXT NOT NULL REFERENCES exam_sections(id) ON DELETE CASCADE,
+ answers TEXT NOT NULL DEFAULT '{}',
+ status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','submitted')),
+ score REAL NOT NULL DEFAULT 0,
+ max_score REAL NOT NULL DEFAULT 0,
+ best_score REAL,
+ attempt_no INTEGER NOT NULL DEFAULT 1,
+ revision INTEGER NOT NULL DEFAULT 1,
+ submitted_at TEXT,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL,
+ UNIQUE(user_id,section_id)
+);
+CREATE INDEX IF NOT EXISTS exam_attempts_owner ON exam_attempts(user_id,updated_at DESC);
+INSERT OR IGNORE INTO schema_migrations VALUES (15);
+

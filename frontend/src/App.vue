@@ -16,6 +16,7 @@ import {
   Menu,
   X,
   ArrowRight,
+  Languages,
 } from "lucide-vue-next";
 import { api, loadMe, state, toast } from "./api";
 import { rememberedPracticeRoute } from "./practiceFilters";
@@ -28,6 +29,13 @@ const route = useRoute();
 
 const nav = [
   { path: "/", label: "题库", short: "题库", icon: BookOpen, key: "library" },
+  {
+    path: "/english",
+    label: "英语四六级",
+    short: "英语",
+    icon: Languages,
+    key: "english",
+  },
   {
     path: "/daily",
     label: "每日一题",
@@ -69,6 +77,8 @@ const pageKey = computed(() => {
   const path = route.path;
   if (path === "/") return "library";
   if (path.startsWith("/problems/")) return "problem";
+  if (path === "/english") return "english";
+  if (path.startsWith("/english/")) return "english-section";
   if (path === "/practice") return "practice";
   if (path === "/daily") return "daily";
   if (path === "/mock") return "mock";
@@ -86,6 +96,8 @@ const pageClass = computed(() => {
   const key = pageKey.value;
   if (key === "problem" || key === "practice" || key === "daily")
     return "problem-page";
+  if (key === "english-section") return "problem-page english-section-page";
+  if (key === "english") return "english-page";
   if (key === "mock-paper") return "problem-page mock-paper-page";
   return key + "-page";
 });
@@ -95,6 +107,8 @@ const isAuth = computed(() => route.path === "/auth");
 function active(key: string) {
   const path = route.path;
   if (key === "library") return path === "/";
+  if (key === "english")
+    return path === "/english" || path.startsWith("/english/");
   if (key === "mock") return path === "/mock" || path.startsWith("/mock/");
   return path === "/" + key;
 }

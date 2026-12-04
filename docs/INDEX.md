@@ -13,6 +13,7 @@
 | [AI 判分](ai-grading.md) | 部分过时：算法参考，触发方式/密钥配置看上项 |
 | [知识点、学情与预测卷](knowledge-analysis-mock-deployment.md) | 部分过时：功能与数据结构；配置看模型专题 |
 | [公告与邀请](announcements-invites.md) | 当前：更新信箱、邀请码和资料权限 |
+| [英语四六级](english-exams.md) | 当前：答题组拆分、MinerU 构建、导入与上线步骤 |
 
 ## 部署与题库
 
