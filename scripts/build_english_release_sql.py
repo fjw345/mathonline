@@ -40,7 +40,8 @@ HEADER = """\
 -- 试卷 / 答题组 / 题目 / 答案 / 用户作答，五张新表与音频用途约束。
 --
 -- 目标：Supabase PostgreSQL（public schema）
--- 前置：202612040001_avatar.sql（media_assets 用途约束已扩展到头像）或等价结构。
+-- 前置：初始迁移已创建 profiles、media_assets。头像迁移可以先执行；本发布会把
+--       media_assets 的用途约束重建为同时包含 avatar 与 exam_audio。
 --
 -- 用法：
 --   1. 先执行 20261205_english_exams_preflight.sql，确认「本发布状态 = 未执行」。
