@@ -59,7 +59,6 @@ function turn(next: number) {
   <div class="page-head">
     <div>
       <h1 class="page-title">更新信箱</h1>
-      <p class="page-sub">平台更新、规则变更与维护记录。</p>
     </div>
     <div class="head-actions">
       <RouterLink to="/" class="btn btn-secondary">返回题库</RouterLink>

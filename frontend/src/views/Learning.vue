@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ArrowRight, Heart, Check, RefreshCw } from "lucide-vue-next";
+import {
+  ArrowRight,
+  Camera,
+  Heart,
+  Check,
+  LoaderCircle,
+  RefreshCw,
+} from "lucide-vue-next";
 import { api, write, loadMe, state, toast, statusName } from "../api";
 import { askConfirm } from "../ui";
 import type {
@@ -10,6 +17,7 @@ import type {
   Problem,
   Solution,
   Notification,
+  User,
 } from "../types";
 import ProblemCard from "../components/ProblemCard.vue";
 import Pagination from "../components/Pagination.vue";
@@ -35,6 +43,7 @@ const aiKeySaving = ref(false);
 const nickname = ref("");
 const settings = ref(false),
   saving = ref(false);
+const avatarBusy = ref(false);
 const mastering = ref<string[]>([]);
 const domainNames: Record<string, string> = {
   calculus: "高等数学",
@@ -149,6 +158,36 @@ async function saveProfile() {
     saving.value = false;
   }
 }
+async function uploadAvatar(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  if (
+    !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+    file.size > 2 * 1024 * 1024
+  ) {
+    toast("请选择 2 MB 以内的 JPG、PNG 或 WebP 图片", true);
+    input.value = "";
+    return;
+  }
+  avatarBusy.value = true;
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const data = await api<{ user: User }>("/me/avatar", {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(60000),
+    });
+    state.user = data.user;
+    toast("头像已更新");
+  } catch (e) {
+    toast((e as Error).message, true);
+  } finally {
+    avatarBusy.value = false;
+    input.value = "";
+  }
+}
 async function logout() {
   try {
     await api("/auth/logout", { method: "POST" });
@@ -243,7 +282,6 @@ function turn(next: number) {
   <div class="page-head">
     <div>
       <h1 class="page-title">我的学习</h1>
-      <p class="page-sub">练习记录、错题与学情分析集中在这里。</p>
     </div>
     <div class="head-actions">
       <RouterLink to="/practice" class="btn btn-secondary">继续练习</RouterLink>
@@ -264,7 +302,26 @@ function turn(next: number) {
 
   <template v-else>
     <div v-if="state.user" class="profile-bar">
-      <span class="avatar avatar-lg">{{ initial }}</span>
+      <label
+        class="avatar avatar-lg avatar-upload"
+        :class="{ 'is-busy': avatarBusy }"
+        title="更换头像"
+      >
+        <img v-if="state.user.avatar_url" :src="state.user.avatar_url" alt="" />
+        <template v-else>{{ initial }}</template>
+        <span class="avatar-upload-mark" aria-hidden="true">
+          <LoaderCircle v-if="avatarBusy" :size="13" class="avatar-spin" />
+          <Camera v-else :size="13" />
+        </span>
+        <input
+          class="sr-only"
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          aria-label="上传头像"
+          :disabled="avatarBusy"
+          @change="uploadAvatar"
+        />
+      </label>
       <div class="profile-bar-main">
         <strong>{{ state.user.nickname }}</strong>
         <span

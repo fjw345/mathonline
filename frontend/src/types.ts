@@ -9,6 +9,7 @@ export interface User {
   nickname: string;
   email: string;
   role: "user" | "admin" | "moderator";
+  avatar_url?: string;
 }
 export interface AiGradingPoint {
   point: string;
@@ -110,6 +111,7 @@ export interface Solution {
   status: string;
   version: number;
   author: string;
+  author_avatar_url?: string;
   likes: number;
   liked: boolean;
   created_at: string;
@@ -125,6 +127,7 @@ export interface Comment {
 export interface ForumPost {
   id: string;
   author: string;
+  author_avatar_url?: string;
   body: string;
   images: ImageAsset[];
   created_at: string;

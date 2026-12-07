@@ -927,7 +927,6 @@ async function comment(s: Solution) {
   <div v-else-if="daily && !state.user" class="empty-state">
     <span class="empty-mark" aria-hidden="true"><Sun :size="22" /></span>
     <h2 class="empty-title">每日一题需要登录</h2>
-    <p class="empty-copy">登录后才会分配今天的题目，并记录打卡与作答。</p>
     <button class="btn btn-primary" type="button" @click="login">
       登录 / 注册 <ArrowRight :size="16" />
     </button>
@@ -937,7 +936,6 @@ async function comment(s: Solution) {
     <h2 class="empty-title">
       {{ assignment ? "今日题目已分配，还没有打开" : "尚未打开今日题目" }}
     </h2>
-    <p v-if="assignment" class="empty-copy">完成核对即可打卡。</p>
     <button class="btn btn-primary" type="button" @click="openDaily">
       {{ assignment ? "继续今日题目" : "打开今日题目" }}
     </button>
@@ -1012,9 +1010,6 @@ async function comment(s: Solution) {
               v-if="problem.question_text"
               :source="problem.question_text"
             />
-            <p v-if="problem.question_text" class="text-source-note">
-              题面文字自动识别。
-            </p>
             <div v-else class="empty-state">
               <p class="empty-copy">本题文字版整理中，可先看原图。</p>
             </div>
@@ -1108,9 +1103,6 @@ async function comment(s: Solution) {
               }}
             </button>
           </div>
-          <p v-if="!answerUnlocked" class="answer-lock-note">
-            提交或点「不会」解锁。
-          </p>
           <div
             class="review-columns"
             :class="{ 'has-reference': answerOpen && answer }"
@@ -1188,13 +1180,6 @@ async function comment(s: Solution) {
                 </div>
               </div>
               <template v-else>
-                <p
-                  v-if="problem.progress && !problem.progress.outdated"
-                  class="small-text muted"
-                  style="margin-top: 12px"
-                >
-                  修改后需重新提交。
-                </p>
                 <div
                   v-if="problem.type === 'choice'"
                   class="option-list"
@@ -1285,11 +1270,6 @@ async function comment(s: Solution) {
                     </button>
                   </div>
                 </div>
-                <p class="text-source-note">
-                  仅自己可见{{
-                    problem.type === "choice" ? "" : " · 最多 5 张图片"
-                  }}
-                </p>
               </template>
             </section>
 
@@ -1330,9 +1310,6 @@ async function comment(s: Solution) {
                 <div v-if="answer.text" class="answer-content">
                   <MarkdownContent :source="answer.text" />
                 </div>
-                <p v-if="answer.text" class="text-source-note">
-                  答案文字自动识别。
-                </p>
                 <p v-else class="answer-lock-note">暂无文字答案。</p>
               </div>
               <section
@@ -1452,24 +1429,19 @@ async function comment(s: Solution) {
                   </button>
                 </div>
               </div>
-              <p v-else-if="!problem.progress" class="text-source-note">
-                草稿已保留，提交后可自检；「不会」已加入错题，不计打卡。
-              </p>
             </aside>
           </div>
         </section>
 
-        <section class="community-section" aria-labelledby="community-heading">
+        <section
+          v-if="community.length || problem.progress?.can_publish"
+          class="community-section"
+          aria-labelledby="community-heading"
+        >
           <div class="section-heading">
             <h2 id="community-heading">
               题解 <span class="count">{{ community.length }}</span>
             </h2>
-          </div>
-          <div
-            v-if="!community.length && !problem.progress?.can_publish"
-            class="community-empty"
-          >
-            暂无题解，本版本做对后可发布。
           </div>
           <article
             v-for="s in community"
@@ -1479,7 +1451,14 @@ async function comment(s: Solution) {
             :class="{ 'forum-selected': route.query.solution === s.id }"
           >
             <div class="solution-heading">
-              <span class="avatar avatar-sm">{{ s.author.slice(0, 1) }}</span>
+              <span class="avatar avatar-sm" aria-hidden="true">
+                <img
+                  v-if="s.author_avatar_url"
+                  :src="s.author_avatar_url"
+                  alt=""
+                />
+                <template v-else>{{ s.author.slice(0, 1) }}</template>
+              </span>
               <strong class="solution-author">{{ s.author }}</strong>
               <span class="solution-date">{{ s.created_at.slice(0, 10) }}</span>
               <span class="tag tag-ghost">{{
@@ -1540,9 +1519,6 @@ async function comment(s: Solution) {
             class="solution-editor"
           >
             <h3>{{ editingVersion ? "编辑题解" : "发布题解" }}</h3>
-            <p class="text-source-note" style="margin-top: 4px">
-              审核通过后公开，作答不会自动发布。
-            </p>
             <label class="field"
               >题解内容<textarea
                 id="solution-body"
@@ -1583,13 +1559,10 @@ async function comment(s: Solution) {
                 "
                 @click="publish"
               >
-                <Send :size="15" />提交题解
+                <Send :size="15" />提交审核
               </button>
             </div>
           </section>
-          <p v-else-if="community.length" class="text-source-note">
-            本版本做对后可发布题解。
-          </p>
         </section>
       </div>
 
@@ -1627,14 +1600,15 @@ async function comment(s: Solution) {
               @click="practiceVariant"
             >
               <Sparkles :size="16" />{{
-                variantBusy
-                  ? "AI 正在命题与校验…"
-                  : problem.progress?.result === "incorrect"
-                    ? "针对这道错题生成变式"
-                    : "生成变式练习"
+                !state.user
+                  ? "登录后生成变式练习"
+                  : variantBusy
+                    ? "AI 正在命题与校验…"
+                    : problem.progress?.result === "incorrect"
+                      ? "针对这道错题生成变式"
+                      : "生成变式练习"
               }}
             </button>
-            <p v-if="!state.user" class="text-source-note">登录后可用。</p>
           </template>
           <div v-else class="variant-body">
             <div class="variant-heading">
@@ -1733,7 +1707,6 @@ async function comment(s: Solution) {
                   </button>
                 </div>
               </div>
-              <p v-else class="text-source-note">已记入学情分析。</p>
               <button
                 class="btn btn-ghost btn-sm"
                 type="button"

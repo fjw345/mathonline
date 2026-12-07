@@ -121,9 +121,6 @@ function scoreText(paper: MockPaperSummary) {
   <div class="page-head">
     <div>
       <h1 class="page-title">考试预测</h1>
-      <p class="page-sub">
-        按往年卷的知识点分布、题型与难度预测下一张卷，生成可在线作答的模拟卷。
-      </p>
     </div>
     <div class="head-actions">
       <RouterLink to="/me?tab=analysis" class="btn btn-secondary"

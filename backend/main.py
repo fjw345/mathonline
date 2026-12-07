@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field, SecretStr, StrictInt, ValidationError, field_validator
 
 from . import (
@@ -39,10 +39,12 @@ from . import (
 )
 from .auth import (
     auth_request,
+    avatar_url,
     current_user,
     login_local,
     now,
     profile_for_remote,
+    public_user,
     register_local,
     require_admin,
     session_cookies,
@@ -100,7 +102,9 @@ async def same_origin(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
     if request.url.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store"
+        # Only default to no-store; public avatars opt into browser caching.
+        if not response.headers.get("Cache-Control"):
+            response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -184,6 +188,20 @@ class Content(BaseModel):
     body: str = Field(default="", max_length=20000)
     image_ids: list[str] = Field(default_factory=list, max_length=5)
     version: int | None = None
+
+
+class ExamAnswers(BaseModel):
+    answers: dict[str, list[str]] = Field(default_factory=dict)
+    revision: int | None = Field(default=None, ge=1)
+
+    @field_validator("answers")
+    @classmethod
+    def bound_answers(cls, value):
+        if len(value) > 80:
+            raise ValueError("答案数量超出限制")
+        if sum(len("".join(v)) for v in value.values()) > 60000:
+            raise ValueError("答案过长")
+        return value
 
 
 class Decision(BaseModel):
@@ -364,7 +382,7 @@ def register(body: AuthInput, response: Response):
     if config.MODE == "local":
         register_local(body.email, body.password, body.nickname.strip() or "同学")
         return {
-            "user": login_local(body.email, body.password, response),
+            "user": public_user(login_local(body.email, body.password, response)),
             "verification_required": False,
         }
     data = auth_request(
@@ -379,7 +397,7 @@ def register(body: AuthInput, response: Response):
     if data.get("access_token"):
         session_cookies(response, data["access_token"], data["refresh_token"])
         return {
-            "user": profile_for_remote(data["user"]),
+            "user": public_user(profile_for_remote(data["user"])),
             "verification_required": False,
         }
     return {"user": None, "verification_required": True}
@@ -388,14 +406,14 @@ def register(body: AuthInput, response: Response):
 @app.post("/api/v1/auth/login")
 def login(body: AuthInput, response: Response):
     if config.MODE == "local":
-        return {"user": login_local(body.email, body.password, response)}
+        return {"user": public_user(login_local(body.email, body.password, response))}
     data = auth_request(
         "POST",
         "token?grant_type=password",
         json={"email": body.email, "password": body.password},
     )
     session_cookies(response, data["access_token"], data["refresh_token"])
-    return {"user": profile_for_remote(data["user"])}
+    return {"user": public_user(profile_for_remote(data["user"]))}
 
 
 @app.post("/api/v1/auth/refresh")
@@ -407,7 +425,7 @@ def refresh(request: Request, response: Response):
         "POST", "token?grant_type=refresh_token", json={"refresh_token": token}
     )
     session_cookies(response, data["access_token"], data["refresh_token"])
-    return {"user": profile_for_remote(data["user"])}
+    return {"user": public_user(profile_for_remote(data["user"]))}
 
 
 @app.post("/api/v1/auth/logout")
@@ -457,7 +475,7 @@ def callback(body: dict, response: Response):
         raise HTTPException(400, "认证链接不完整。")
     user = auth_request("GET", "user", headers={"Authorization": "Bearer " + token})
     session_cookies(response, token, refresh)
-    return {"user": profile_for_remote(user)}
+    return {"user": public_user(profile_for_remote(user))}
 
 
 @app.patch("/api/v1/auth/password")
@@ -519,7 +537,7 @@ def me(request: Request):
     states = store.list("user_problem_progress", user_id=user["id"])
     days = store.list("daily_assignments", user_id=user["id"])
     return {
-        "user": user,
+        "user": public_user(user),
         "stats": {
             "practiced": len(states),
             "correct": sum(p["ever_correct"] for p in states),
@@ -538,7 +556,7 @@ def edit_profile(body: dict, request: Request):
         raise HTTPException(400, "昵称需要 1 至 30 个字符。")
     user["nickname"] = nickname
     store.put("profiles", user)
-    return user
+    return public_user(user)
 
 
 class AIKeyInput(BaseModel):
@@ -1323,7 +1341,11 @@ def my_solutions(request: Request):
 
 def decorate_content(s, user=None):
     author = store.get("profiles", id=s["user_id"])
-    r = {**s, "author": author["nickname"] if author else "同学"}
+    r = {
+        **s,
+        "author": author["nickname"] if author else "同学",
+        "author_avatar_url": avatar_url(author),
+    }
     if "image_ids" in s:
         r["images"] = images_info(s["image_ids"])
     r["likes"] = len(store.list("likes", kind="solution", target_id=s["id"]))
@@ -1346,6 +1368,7 @@ def forum(page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=50)):
             {
                 "id": row["id"],
                 "author": (row["author"] or {}).get("nickname", "同学"),
+                "author_avatar_url": avatar_url(row["author"]),
                 "body": row["body"],
                 "images": images_info(row["image_ids"], reader),
                 "created_at": row["created_at"],
@@ -1516,6 +1539,31 @@ def read_notification(nid: str, request: Request):
     return n
 
 
+def save_storage_object(path: str, raw: bytes):
+    if config.MODE == "local":
+        destination = config.ROOT / "data" / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(raw)
+    else:
+        store.request(
+            "POST",
+            f"/storage/v1/object/{config.BUCKET}/{path}",
+            headers={"Content-Type": "image/webp"},
+            content=raw,
+        )
+
+
+def remove_storage_object(path: str):
+    if config.MODE == "local":
+        (config.ROOT / "data" / path).unlink(missing_ok=True)
+    else:
+        store.request(
+            "DELETE",
+            f"/storage/v1/object/{config.BUCKET}",
+            json={"prefixes": [path]},
+        )
+
+
 @app.post("/api/v1/uploads")
 async def upload(
     request: Request, file: UploadFile = File(...), purpose: str = Form("submission")
@@ -1548,17 +1596,7 @@ async def upload(
         )
     aid = str(uuid4())
     path = "uploads/" + user["id"] + "/" + aid + ".webp"
-    if config.MODE == "local":
-        destination = config.ROOT / "data" / path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(raw)
-    else:
-        store.request(
-            "POST",
-            f"/storage/v1/object/{config.BUCKET}/{path}",
-            headers={"Content-Type": "image/webp"},
-            content=raw,
-        )
+    save_storage_object(path, raw)
     store.put(
         "media_assets",
         {
@@ -1575,6 +1613,75 @@ async def upload(
         },
     )
     return asset_info(aid)
+
+
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+AVATAR_SIZE = 256
+
+
+def avatar_bytes(raw: bytes) -> bytes:
+    with Image.open(io.BytesIO(raw)) as image:
+        if image.format not in ("JPEG", "PNG", "WEBP"):
+            raise ValueError()
+        image = ImageOps.exif_transpose(image)
+        image.load()
+        if image.width * image.height > 25_000_000:
+            raise ValueError()
+        side = min(image.size)
+        left = (image.width - side) // 2
+        top = (image.height - side) // 2
+        image = image.crop((left, top, left + side, top + side)).convert("RGB")
+        image = image.resize((AVATAR_SIZE, AVATAR_SIZE), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        image.save(out, format="WEBP", quality=88)
+        return out.getvalue()
+
+
+@app.post("/api/v1/me/avatar")
+async def upload_avatar(request: Request, file: UploadFile = File(...)):
+    user = current_user(request)
+    raw = await file.read(AVATAR_MAX_BYTES + 1)
+    if len(raw) > AVATAR_MAX_BYTES:
+        raise HTTPException(400, "头像图片不得超过 2 MB。")
+    try:
+        raw = avatar_bytes(raw)
+    except (UnidentifiedImageError, ValueError, OSError, Image.DecompressionBombError):
+        raise HTTPException(400, "请选择有效的 JPEG、PNG 或 WebP 头像图片。")
+    assets = store.list("media_assets", owner_id=user["id"])
+    if sum(asset["purpose"] != "avatar" for asset in assets) >= 200:
+        raise HTTPException(400, "已达到试用上传配额，请联系管理员清理未使用图片。")
+    aid = str(uuid4())
+    path = f"uploads/{user['id']}/avatar-{aid}.webp"
+    save_storage_object(path, raw)
+    old = user.get("avatar_asset_id")
+    store.put(
+        "media_assets",
+        {
+            "id": aid,
+            "owner_id": user["id"],
+            "purpose": "avatar",
+            "path": path,
+            "content_type": "image/webp",
+            "width": AVATAR_SIZE,
+            "height": AVATAR_SIZE,
+            "problem_id": None,
+            "source_path": "",
+            "created_at": now(),
+        },
+    )
+    user["avatar_asset_id"] = aid
+    store.put("profiles", user)
+    if old and old != aid:
+        try:
+            old_asset = store.get("media_assets", id=old)
+            if old_asset and old_asset["purpose"] == "avatar":
+                remove_storage_object(old_asset["path"])
+                store.delete("media_assets", id=old)
+        except Exception:
+            logging.getLogger("mathonline").warning(
+                "旧头像清理失败：%s", old, exc_info=True
+            )
+    return {"user": public_user(user)}
 
 
 @app.get("/api/v1/media/{aid}")
@@ -1612,6 +1719,8 @@ def media(aid: str, request: Request):
             ):
                 allowed = True
                 break
+    elif a["purpose"] == "avatar":
+        allowed = True
     if not allowed:
         raise HTTPException(403, "图片仅对本人或符合可见性规则的内容开放。")
     if config.MODE == "supabase":
@@ -1631,7 +1740,11 @@ def media(aid: str, request: Request):
     return FileResponse(
         path,
         media_type=a["content_type"],
-        headers={"Cache-Control": "private, no-store"},
+        headers={
+            "Cache-Control": "public, max-age=3600"
+            if a["purpose"] == "avatar"
+            else "private, no-store"
+        },
     )
 
 

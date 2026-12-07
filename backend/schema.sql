@@ -1,7 +1,7 @@
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY);
 INSERT OR IGNORE INTO schema_migrations VALUES (1);
-CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, nickname TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, nickname TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', created_at TEXT NOT NULL, avatar_asset_id TEXT);
 CREATE TABLE IF NOT EXISTS local_users (id TEXT PRIMARY KEY REFERENCES profiles(id), password_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS local_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES profiles(id), expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS problem_sources (id TEXT PRIMARY KEY, name TEXT NOT NULL, year INTEGER NOT NULL, group_name TEXT NOT NULL, source_url TEXT NOT NULL DEFAULT '', rights_note TEXT NOT NULL DEFAULT '', verified INTEGER NOT NULL DEFAULT 0);

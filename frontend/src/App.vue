@@ -268,7 +268,14 @@ function closeOnBackdrop(event: MouseEvent) {
         </div>
         <div v-if="state.user" class="rail-user-wrap">
           <RouterLink to="/me" class="rail-user" aria-label="打开我的学习">
-            <span class="avatar">{{ initial }}</span>
+            <span class="avatar">
+              <img
+                v-if="state.user.avatar_url"
+                :src="state.user.avatar_url"
+                alt=""
+              />
+              <template v-else>{{ initial }}</template>
+            </span>
             <span class="rail-user-main">
               <strong>{{ state.user.nickname }}</strong>
               <span>{{ state.user.email }}</span>
@@ -312,8 +319,14 @@ function closeOnBackdrop(event: MouseEvent) {
             to="/me"
             class="avatar avatar-sm"
             aria-label="打开我的学习"
-            >{{ initial }}</RouterLink
           >
+            <img
+              v-if="state.user.avatar_url"
+              :src="state.user.avatar_url"
+              alt=""
+            />
+            <template v-else>{{ initial }}</template>
+          </RouterLink>
           <RouterLink v-else to="/auth" class="btn btn-secondary btn-sm"
             >登录</RouterLink
           >

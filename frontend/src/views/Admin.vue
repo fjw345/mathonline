@@ -421,7 +421,6 @@ async function reviewFeedback(
   <div class="page-head">
     <div>
       <h1 class="page-title">管理</h1>
-      <p class="page-sub">题库维护、更新公告、题目反馈与内容审核。</p>
     </div>
     <div class="head-actions">
       <RouterLink to="/" class="btn btn-secondary">返回题库</RouterLink>

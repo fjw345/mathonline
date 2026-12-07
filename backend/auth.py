@@ -62,6 +62,23 @@ def session_cookies(response, token, refresh=None):
         )
 
 
+def avatar_url(profile):
+    asset_id = profile.get("avatar_asset_id") if profile else None
+    return "/api/v1/media/" + asset_id if asset_id else ""
+
+
+def public_user(user):
+    """Serialize only fields the frontend may see, with the avatar URL."""
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "nickname": user["nickname"],
+        "role": user["role"],
+        "created_at": user.get("created_at", ""),
+        "avatar_url": avatar_url(user),
+    }
+
+
 def profile_for_remote(user):
     existing = store.get("profiles", id=user["id"])
     if existing:

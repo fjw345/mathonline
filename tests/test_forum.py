@@ -54,6 +54,7 @@ def test_public_feed_is_ordered_paginated_and_private_data_is_not_exposed(env):
     assert set(post) == {
         "id",
         "author",
+        "author_avatar_url",
         "body",
         "images",
         "created_at",
@@ -144,7 +145,7 @@ def test_cloud_feed_filters_and_joins_before_page_and_batches_images(env, monkey
     assert params["problem.status"] == "eq.published"
     assert (
         "problems!inner" in params["select"]
-        and "profiles(nickname)" in params["select"]
+        and "profiles(nickname,avatar_asset_id)" in params["select"]
     )
     assert "email" not in params["select"] and "progress" not in params["select"]
     assert params["order"] == "created_at.desc,id.desc"

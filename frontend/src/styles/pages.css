@@ -26,14 +26,6 @@
   color: var(--signal);
 }
 
-.hero-lead {
-  max-width: 52ch;
-  margin-top: 20px;
-  color: var(--muted);
-  font-size: 18px;
-  line-height: 1.55;
-}
-
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
@@ -94,12 +86,6 @@
 .hero-task-body strong {
   font-size: 16px;
   font-weight: 600;
-}
-
-.hero-task-body small {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.45;
 }
 
 .hero-task-go {
@@ -1758,6 +1744,7 @@
   display: grid;
   gap: 2px;
   min-width: 0;
+  flex: 1 1 0;
 }
 
 .profile-bar-main strong {
@@ -3105,10 +3092,6 @@ progress {
 @media (max-width: 900px) {
   .library-hero .hero-title {
     font-size: clamp(38px, 9vw, 52px);
-  }
-
-  .hero-lead {
-    font-size: 16px;
   }
 
   .filter-grid {

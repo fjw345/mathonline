@@ -208,6 +208,13 @@ class LocalStore:
                     "INTEGER NOT NULL DEFAULT 0"
                 )
             db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (13)")
+            # Version 14 adds the optional avatar asset. Additive only; an empty
+            # value keeps the generated initial avatar.
+            if "avatar_asset_id" not in {
+                row["name"] for row in db.execute("PRAGMA table_info(profiles)")
+            }:
+                db.execute("ALTER TABLE profiles ADD COLUMN avatar_asset_id TEXT")
+            db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (14)")
             db.commit()
 
     def connect(self):
@@ -684,7 +691,7 @@ class SupabaseStore:
             params={
                 "select": (
                     "id,body,image_ids,created_at,updated_at,"
-                    "author:profiles(nickname),"
+                    "author:profiles(nickname,avatar_asset_id),"
                     "problem:problems!inner(id,title,type,year,tags)"
                 ),
                 "status": "eq.approved",

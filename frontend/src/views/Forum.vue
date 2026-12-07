@@ -71,7 +71,6 @@ function turn(n: number) {
   <div class="page-head">
     <div>
       <h1 class="page-title">论坛</h1>
-      <p class="page-sub">审核通过的题解都在这里，按发布时间倒序。</p>
     </div>
     <div class="head-actions">
       <RouterLink to="/" class="btn btn-secondary">去题库</RouterLink>
@@ -103,9 +102,10 @@ function turn(n: number) {
     </div>
     <article v-for="s in items" :key="s.id" class="forum-post">
       <div class="forum-post-head">
-        <span class="avatar avatar-sm" aria-hidden="true">{{
-          s.author.slice(0, 1)
-        }}</span>
+        <span class="avatar avatar-sm" aria-hidden="true">
+          <img v-if="s.author_avatar_url" :src="s.author_avatar_url" alt="" />
+          <template v-else>{{ s.author.slice(0, 1) }}</template>
+        </span>
         <span class="forum-author">{{ s.author }}</span>
         <time class="forum-date" :datetime="s.created_at">{{
           dateLabel(s.created_at)

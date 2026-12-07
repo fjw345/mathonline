@@ -135,7 +135,6 @@ function pageChange(next: number) {
   <section class="library-hero">
     <div class="hero-copy">
       <h1 class="hero-title">别样的数学<br /><em>♂练习大战</em></h1>
-      <p class="hero-lead">按知识点、年份和题型筛题，或直接随机练一道。</p>
       <div class="hero-actions">
         <RouterLink :to="dailyRoute()" class="btn btn-primary"
           >每日一题 <ArrowRight :size="16" /></RouterLink
@@ -149,21 +148,18 @@ function pageChange(next: number) {
       <RouterLink class="hero-task" :to="dailyRoute()">
         <span class="hero-task-body">
           <strong>每日一题</strong>
-          <small>当天固定一道，完成核对后打卡</small>
         </span>
         <span class="hero-task-go" aria-hidden="true">→</span>
       </RouterLink>
       <button class="hero-task" type="button" @click="random">
         <span class="hero-task-body">
           <strong>随机练习</strong>
-          <small>按当前筛选抽题，草稿自动保留</small>
         </span>
         <span class="hero-task-go" aria-hidden="true">→</span>
       </button>
       <RouterLink class="hero-task" to="/mock">
         <span class="hero-task-body">
           <strong>考试预测</strong>
-          <small>按往年结构组一张可作答的模拟卷</small>
         </span>
         <span class="hero-task-go" aria-hidden="true">→</span>
       </RouterLink>
@@ -175,7 +171,6 @@ function pageChange(next: number) {
       <h2 id="bankTitle">
         题库 <span class="count">{{ catalog.total }}</span>
       </h2>
-      <p>历史北交期末 / CMC 非数 / 考研数学真题集合</p>
     </div>
 
     <form class="filter-grid" role="search" @submit.prevent="doSearch">
@@ -251,10 +246,7 @@ function pageChange(next: number) {
     </form>
 
     <div class="results-caption">
-      <span
-        >共 {{ total }} 道题<template v-if="filtering"> · 已筛选</template
-        ><template v-else> · 填空题与解答题提交后需核对</template></span
-      >
+      <span>共 {{ total }} 道题{{ filtering ? " · 已筛选" : "" }}</span>
       <div class="results-actions">
         <button v-if="filtering" type="button" @click="reset">清空筛选</button>
         <RouterLink :to="dailyRoute()" class="text-btn">每日一题</RouterLink>
