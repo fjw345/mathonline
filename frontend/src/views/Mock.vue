@@ -130,29 +130,6 @@ function scoreText(paper: MockPaperSummary) {
     </div>
   </div>
 
-  <section class="paper-card mock-note">
-    <h2><Sparkles :size="20" /> 预测怎么来的</h2>
-    <p>
-      先统计每科近 6 年的题型结构、知识点权重与难度，再由模型给出预测蓝图；
-      题目优先从现有题库按知识点挑选，每张卷至少包含一道 AI
-      仿题（同思路、换数据，并经独立求解校验），因此每张卷都有一道新题可练。
-    </p>
-    <p v-if="!aiReady" class="form-warning" style="margin-top: 10px">
-      当前环境未配置 AI 生题，暂时只能浏览预测分析，无法生成模拟卷。
-    </p>
-    <p
-      v-else-if="state.user && !aiKeyReady"
-      class="form-warning"
-      style="margin-top: 10px"
-    >
-      还没有配置 DeepSeek API 密钥。先到
-      <RouterLink to="/me?tab=ai" class="text-btn"
-        >我的学习 → AI 设置</RouterLink
-      >
-      保存自己的密钥，再回来生成模拟卷。
-    </p>
-  </section>
-
   <div v-if="loading" class="loading-panel">加载中…</div>
   <div v-else-if="error" class="empty-state" role="alert">
     <span class="empty-mark" aria-hidden="true">!</span>
