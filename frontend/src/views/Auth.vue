@@ -116,7 +116,12 @@ async function submit() {
   <div class="auth">
     <section class="auth-visual" aria-labelledby="authHeadline">
       <div class="auth-mark">
-        <span class="brand-mark" aria-hidden="true"></span><span>嗟，来算</span>
+        <img
+          class="brand-mark"
+          src="/favicon.svg"
+          alt=""
+          aria-hidden="true"
+        /><span>嗟，来算</span>
       </div>
       <h1 id="authHeadline" class="auth-title">
         把每一道题，<br />变成<em>可复用的证据</em>。

@@ -511,34 +511,33 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
 }
 
 .english-part-badge {
   display: inline-flex;
   align-items: center;
-  min-height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
-  background: #eff6ff;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: #1d4ed8;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 .english-part-badge.is-listening {
-  background: #ecfeff;
+  background: transparent;
   color: #0e7490;
 }
 
 .english-part-badge.is-writing {
-  background: #f5f3ff;
+  background: transparent;
   color: #6d28d9;
 }
 
 .english-part-badge.is-translation {
-  background: #fffbeb;
+  background: transparent;
   color: #b45309;
 }
 
@@ -583,11 +582,12 @@
 }
 
 .english-draft-pill {
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--panel-2);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 /* ---------- audio ---------- */

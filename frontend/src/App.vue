@@ -206,7 +206,12 @@ function closeOnBackdrop(event: MouseEvent) {
     <aside class="rail" aria-label="站点导航">
       <div class="rail-brand">
         <RouterLink to="/" class="brand" aria-label="嗟，来算 题库首页">
-          <span class="brand-mark" aria-hidden="true"></span>
+          <img
+            class="brand-mark"
+            src="/favicon.svg"
+            alt=""
+            aria-hidden="true"
+          />
           <span class="brand-word">嗟，来算</span>
         </RouterLink>
       </div>

@@ -31,10 +31,30 @@ const status = computed(() => {
 <template>
   <RouterLink :to="'/problems/' + problem.id" class="problem-card">
     <div class="pc-top">
-      <span class="tag tag-ghost">
-        {{ typeName(problem.type) }}{{ problem.multiple ? " · 多选" : "" }}
-      </span>
-      <span class="pc-year">{{ problem.year }}</span>
+      <div class="pc-meta">
+        <template v-if="showTags !== false && problem.tags.length">
+          <span
+            v-for="tag in problem.tags.slice(0, 2)"
+            :key="tag"
+            class="pc-source"
+            >{{ tag }}</span
+          >
+        </template>
+        <span v-if="problem.year" class="pc-year">{{ problem.year }}</span>
+        <span class="pc-type">
+          {{ typeName(problem.type) }}{{ problem.multiple ? " · 多选" : "" }}
+        </span>
+        <template
+          v-if="showKnowledge !== false && problem.knowledge_points.length"
+        >
+          <span
+            v-for="item in problem.knowledge_points.slice(0, 2)"
+            :key="item.code"
+            class="pc-kp"
+            >{{ item.name }}</span
+          >
+        </template>
+      </div>
       <span
         v-if="showProgress !== false"
         class="pc-status"
@@ -50,21 +70,9 @@ const status = computed(() => {
       />
       <p v-else class="pc-preview-missing">本题文字版整理中</p>
     </div>
-    <h3 class="pc-title">{{ problem.title }}</h3>
-    <div
-      v-if="showKnowledge !== false && problem.knowledge_points.length"
-      class="pc-knowledge"
-    >
-      <span
-        v-for="item in problem.knowledge_points.slice(0, 2)"
-        :key="item.code"
-        class="knowledge-chip"
-        >{{ item.name }}</span
-      >
-    </div>
-    <div v-if="showTags !== false && problem.tags.length" class="pc-tags">
-      <span v-for="tag in problem.tags.slice(0, 2)" :key="tag">#{{ tag }}</span>
-      <ArrowUpRight :size="14" aria-hidden="true" />
+    <div class="pc-foot">
+      <h3 class="pc-title">{{ problem.title }}</h3>
+      <ArrowUpRight class="pc-arrow" :size="15" aria-hidden="true" />
     </div>
   </RouterLink>
 </template>

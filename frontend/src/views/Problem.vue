@@ -966,11 +966,11 @@ async function comment(s: Solution) {
       <div class="problem-main">
         <section class="paper-card problem-paper">
           <div class="problem-card-head">
-            <span class="tag tag-ghost"
+            <span class="tag tag-cyan"
               >{{ typeName(problem.type)
               }}{{ problem.multiple ? " · 多选" : "" }}</span
             >
-            <span class="tag tag-ghost">{{ problem.subject }}</span>
+            <span class="tag tag-signal">{{ problem.subject }}</span>
             <span class="tag tag-ghost">{{ problem.year }}</span>
             <button
               class="like-btn"

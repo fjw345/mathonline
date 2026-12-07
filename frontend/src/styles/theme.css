@@ -312,11 +312,11 @@ button:focus-visible {
 
 .brand-mark {
   display: block;
-  width: 10px;
-  height: 10px;
+  width: 26px;
+  height: 26px;
   flex: none;
-  border-radius: 2px;
-  background: var(--signal);
+  border-radius: 7px;
+  background: transparent;
 }
 
 .brand-word {
@@ -761,10 +761,6 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--signal-dim);
   color: var(--accent-hover);
   font-family: var(--font-body);
   font-size: 13px;
@@ -1288,36 +1284,41 @@ button:focus-visible {
 .tag {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--signal-dim);
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--accent-hover);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
+  line-height: 1.4;
   letter-spacing: 0;
   white-space: nowrap;
 }
 
 .tag-ghost {
-  background: #f1f5f9;
+  background: transparent;
   color: #475569;
+  font-weight: 500;
 }
 
 .tag-cyan {
-  background: var(--cyan-dim);
+  background: transparent;
   color: #0369a1;
+  font-weight: 600;
 }
 
 .tag-signal {
-  background: #dbeafe;
-  color: var(--accent-hover);
+  background: transparent;
+  color: var(--signal);
+  font-weight: 600;
 }
 
 .tag-danger {
-  background: var(--danger-dim);
+  background: transparent;
   color: var(--danger);
+  font-weight: 600;
 }
 
 .chip {
@@ -1351,13 +1352,14 @@ button:focus-visible {
 .knowledge-chip {
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--signal-dim);
-  color: var(--accent-hover);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #6d28d9;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.4;
   white-space: nowrap;
 }
 
@@ -2020,7 +2022,7 @@ dialog::backdrop {
   }
 
   .rail-brand {
-    transform: translateX(17px);
+    transform: translateX(9px);
     transition: transform 210ms var(--ease);
   }
 
