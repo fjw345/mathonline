@@ -134,7 +134,7 @@ function pageChange(next: number) {
 <template>
   <section class="library-hero">
     <div class="hero-copy">
-      <h1 class="hero-title">别样的数学<br /><em>♂练习大战</em></h1>
+      <h1 class="hero-title">别样的数学<br /><em>练习大战</em></h1>
       <div class="hero-actions">
         <RouterLink :to="dailyRoute()" class="btn btn-primary"
           >每日一题 <ArrowRight :size="16" /></RouterLink

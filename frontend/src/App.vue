@@ -296,7 +296,6 @@ function closeOnBackdrop(event: MouseEvent) {
             </span>
             <span class="rail-user-main">
               <strong>{{ state.user.nickname }}</strong>
-              <span>{{ state.user.email }}</span>
             </span>
             <span class="rail-user-arrow" aria-hidden="true">→</span>
           </RouterLink>
@@ -320,7 +319,7 @@ function closeOnBackdrop(event: MouseEvent) {
     <div class="main">
       <header class="topbar">
         <div class="topbar-left">
-          <span class="topbar-title">别样的数学♂练习大战</span>
+          <span class="topbar-title">别样的数学练习大战</span>
         </div>
         <div class="topbar-right">
           <span v-if="todayLabel" class="topbar-date">{{ todayLabel }}</span>
