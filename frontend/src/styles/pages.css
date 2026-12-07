@@ -786,23 +786,25 @@
 
 .option-list {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   gap: 10px;
 }
 
 .option {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 18px;
+  display: inline-flex;
   align-items: center;
-  gap: 13px;
+  justify-content: center;
+  gap: 8px;
   width: 100%;
-  padding: 14px 16px;
+  min-height: 48px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--text-2);
   font-size: 16px;
-  line-height: 1.55;
-  text-align: left;
+  line-height: 1.4;
+  text-align: center;
 }
 
 .option:hover {
@@ -817,6 +819,7 @@
   justify-content: center;
   width: 28px;
   height: 28px;
+  flex: none;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: var(--surface);
@@ -830,8 +833,12 @@
   overflow-wrap: anywhere;
 }
 
+.option-text:empty {
+  display: none;
+}
+
 .option-mark {
-  display: inline-flex;
+  display: none;
   align-items: center;
   justify-content: center;
   color: transparent;
@@ -852,6 +859,7 @@
 }
 
 .option.is-selected .option-mark {
+  display: inline-flex;
   color: var(--signal);
   opacity: 1;
   transform: scale(1);
