@@ -2076,7 +2076,7 @@ dialog::backdrop {
 }
 
 /* ---------- responsive shell ---------- */
-@media (min-width: 901px) {
+@media (hover: hover) and (min-width: 901px) {
   .rail {
     clip-path: inset(0 calc(var(--rail-open) - var(--rail)) 0 0);
     transition: clip-path 210ms var(--ease);
@@ -2146,7 +2146,8 @@ dialog::backdrop {
 
 @media (hover: none) and (min-width: 901px) {
   :root {
-    --rail: 248px;
+    --rail: 216px;
+    --rail-open: 216px;
   }
 
   .rail {
@@ -2156,12 +2157,6 @@ dialog::backdrop {
 
   .rail-brand {
     transform: none;
-  }
-}
-
-@media (min-width: 901px) {
-  :root {
-    --rail: 76px;
   }
 }
 

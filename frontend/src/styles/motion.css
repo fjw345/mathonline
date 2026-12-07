@@ -801,7 +801,7 @@
 }
 
 /* ---------- rail follow-through ---------- */
-@media (min-width: 901px) {
+@media (hover: hover) and (min-width: 901px) {
   .rail {
     transition:
       clip-path 300ms var(--motion-spring-soft),

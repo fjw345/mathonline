@@ -166,8 +166,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-height: 248px;
-  padding: 20px;
+  min-height: 172px;
+  padding: 16px 18px;
   border-radius: var(--r-md);
   background: var(--surface);
   box-shadow: var(--elev-raised);
@@ -240,7 +240,7 @@
 }
 
 .pc-preview {
-  min-height: 4.65em;
+  min-height: 3.1em;
   max-height: 4.65em;
   overflow: hidden;
   color: var(--muted);
