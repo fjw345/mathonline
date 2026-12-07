@@ -475,7 +475,7 @@
 
 .problem-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.85fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   align-items: start;
 }
@@ -488,8 +488,16 @@
 
 .problem-side {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 20px;
   min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .problem-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .problem-card-head {
