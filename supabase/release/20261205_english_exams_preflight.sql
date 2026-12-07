@@ -24,7 +24,7 @@ with checks(ord, item, ok, hint) as (
      '已存在说明本发布执行过；不要重复执行'),
     (5, '表 exam_sections 尚未创建',
      to_regclass('public.exam_sections') is null,
-     '已存在说明本发布执行过');
+     '已存在说明本发布执行过')
 )
 select ord,
        item,

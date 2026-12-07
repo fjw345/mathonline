@@ -1573,7 +1573,13 @@ async def upload(
         raise HTTPException(400, "图片用途无效。")
     if purpose in ("question", "answer"):
         require_admin(request)
-    if len(store.list("media_assets", owner_id=user["id"])) >= 200:
+    if (
+        sum(
+            asset["purpose"] != "avatar"
+            for asset in store.list("media_assets", owner_id=user["id"])
+        )
+        >= 200
+    ):
         raise HTTPException(400, "已达到试用上传配额，请联系管理员清理未使用图片。")
     raw = await file.read(5 * 1024 * 1024 + 1)
     if len(raw) > 5 * 1024 * 1024:
@@ -1647,9 +1653,6 @@ async def upload_avatar(request: Request, file: UploadFile = File(...)):
         raw = avatar_bytes(raw)
     except (UnidentifiedImageError, ValueError, OSError, Image.DecompressionBombError):
         raise HTTPException(400, "请选择有效的 JPEG、PNG 或 WebP 头像图片。")
-    assets = store.list("media_assets", owner_id=user["id"])
-    if sum(asset["purpose"] != "avatar" for asset in assets) >= 200:
-        raise HTTPException(400, "已达到试用上传配额，请联系管理员清理未使用图片。")
     aid = str(uuid4())
     path = f"uploads/{user['id']}/avatar-{aid}.webp"
     save_storage_object(path, raw)
