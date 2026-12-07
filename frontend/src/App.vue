@@ -17,9 +17,12 @@ import {
   X,
   ArrowRight,
   Languages,
+  Sun,
+  Moon,
 } from "lucide-vue-next";
 import { api, loadMe, state, toast } from "./api";
 import { rememberedPracticeRoute } from "./practiceFilters";
+import { theme, toggleTheme } from "./theme";
 import { askConfirm } from "./ui";
 import PageBoundary from "./components/PageBoundary.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
@@ -199,6 +202,16 @@ function closeOnBackdrop(event: MouseEvent) {
   <a class="skip-link" href="#main">跳到主要内容</a>
   <template v-if="isAuth">
     <main id="main" class="auth-shell">
+      <button
+        class="icon-btn theme-toggle auth-theme-toggle"
+        type="button"
+        :title="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
+        :aria-label="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
+        @click="toggleTheme"
+      >
+        <Sun v-if="theme === 'dark'" :size="17" />
+        <Moon v-else :size="17" />
+      </button>
       <PageBoundary><RouterView /></PageBoundary>
     </main>
   </template>
@@ -311,6 +324,16 @@ function closeOnBackdrop(event: MouseEvent) {
         </div>
         <div class="topbar-right">
           <span v-if="todayLabel" class="topbar-date">{{ todayLabel }}</span>
+          <button
+            class="icon-btn theme-toggle"
+            type="button"
+            :title="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
+            :aria-label="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
+            @click="toggleTheme"
+          >
+            <Sun v-if="theme === 'dark'" :size="17" />
+            <Moon v-else :size="17" />
+          </button>
           <button
             class="icon-btn mobile-menu-btn"
             type="button"

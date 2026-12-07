@@ -138,10 +138,7 @@ function scoreLabel(item: EnglishSectionSummary) {
   <section class="english-hero">
     <div class="english-hero-copy">
       <span class="eyebrow">CET · 真题分组训练</span>
-      <h1 class="english-hero-title">四六级真题<br /><em>一组一组做</em></h1>
-      <p class="english-hero-lead">
-        阅读一篇一组、听力一大题一组，保留原卷题号与听力原文。按题型挑，做完一组再看答案。
-      </p>
+      <h1 class="english-hero-title">四六级真题<br /><em>分组训练做</em></h1>
       <div class="english-hero-actions">
         <button
           class="btn btn-primary"

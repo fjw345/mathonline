@@ -6,10 +6,12 @@ import Problem from "./views/Problem.vue";
 import Auth from "./views/Auth.vue";
 import Learning from "./views/Learning.vue";
 import Admin from "./views/Admin.vue";
+import { initTheme } from "./theme";
 import "./styles/theme.css";
 import "./styles/pages.css";
 import "./styles/motion.css";
 import "./styles/english.css";
+initTheme();
 const router = createRouter({
   history: createWebHistory(),
   routes: [
