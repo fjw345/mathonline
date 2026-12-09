@@ -117,3 +117,83 @@ def test_find_answer_patterns():
     assert find_answer("选项C与文章表述一致，因此为正确答案。")[0] == "C"
     assert find_answer("选项A可排除，故选项C正确。")[0] == "C"
     assert find_answer("没有给出选项。")[0] == ""
+    assert find_answer("解析答案为B)。句[3]女士建议住在豪华酒店。")[0] == "B"
+    assert find_answer("A选项符合研究目的，故为正确答案。")[0] == "A"
+    assert find_answer("所以答案为析C项。")[0] == "C"
+
+
+TABLE_ANALYSIS = """Part II Listening Comprehension
+
+Section A
+
+<table><tr><td colspan=2>1. What are the speakers talking about? A) Business. C) Travel. B) Work. D) Study.</td></tr></table>
+
+解析答案为B)。句[1]男士提到今天要谈职场晋升，故为答案。
+
+Part III Reading Comprehension
+
+Section C
+
+<table><tr><td colspan=2>46. 作者对社交媒体的看法是什么？</td></tr><tr><td>A) 不现实。</td><td>C) 有问题。</td></tr><tr><td>B) 有益。</td><td>D) 难以想象。</td></tr></table>
+
+解析答案为D)。首段末句说没有社交媒体的世界难以想象，故为答案。
+
+Part IV Translation
+
+Directions: Translate the passage.
+
+参考译文：This is a reference translation for the test case only.
+"""
+
+WIDE_MATCHING = """Part III Reading Comprehension
+
+Section B
+
+Directions: Match each statement with a paragraph.
+
+The future of city parks
+
+A) Paragraph one text.
+B) Paragraph two text.
+C) Paragraph three text.
+D) Paragraph four text.
+E) Paragraph five text.
+F) Paragraph six text.
+G) Paragraph seven text.
+H) Paragraph eight text.
+I) Paragraph nine text.
+J) Paragraph ten text.
+K) Paragraph eleven text.
+L) Paragraph twelve text.
+M) Paragraph thirteen text.
+N) Paragraph fourteen text.
+O) Paragraph fifteen text.
+P) Paragraph sixteen text.
+
+36. A statement that belongs to paragraph P.
+
+Section C
+
+Passage One
+
+Questions 46 to 50 are based on the following passage.
+
+Body text.
+
+46. Question one? A) One. B) Two. C) Three. D) Four.
+"""
+
+
+def test_analysis_html_table_answers():
+    from scripts.english.answers import parse_analysis
+
+    result = parse_analysis(TABLE_ANALYSIS, {"title": "2026年6月四级真题（第一套）"})
+    assert result["answers"][1]["answer"] == "B"
+    assert result["answers"][46]["answer"] == "D"
+
+
+def test_matching_paragraphs_beyond_o():
+    sections, _ = parse_question_paper(WIDE_MATCHING, {"title": "2026年6月四级真题"})
+    matching = next(section for section in sections if section["kind"] == "matching")
+    assert [option["key"] for option in matching["bank"]] == list("ABCDEFGHIJKLMNOP")
+    assert matching["questions"][0]["number"] == 36

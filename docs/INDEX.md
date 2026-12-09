@@ -14,6 +14,7 @@
 | [知识点、学情与预测卷](knowledge-analysis-mock-deployment.md) | 部分过时：功能与数据结构；配置看模型专题 |
 | [公告与邀请](announcements-invites.md) | 当前：更新信箱、邀请码和资料权限 |
 | [英语四六级](english-exams.md) | 当前：答题组拆分、MinerU 构建、导入与上线步骤 |
+| [英语 2026-12 上线手册](english-exams-release-20261209.md) | 当前：30 套题库的运维导入、验收与回滚 |
 
 ## 部署与题库
 

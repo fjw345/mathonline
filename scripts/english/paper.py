@@ -51,6 +51,14 @@ def split_parts(markdown: str):
                 None,
             )
             if kind:
+                if (
+                    current
+                    and current["kind"] == kind
+                    and sum(1 for item in current["lines"] if item.strip()) <= 2
+                ):
+                    current["lines"][0] = candidate
+                    index += 1
+                    continue
                 if current:
                     parts.append(current)
                 current = {"kind": kind, "lines": [candidate]}
@@ -235,12 +243,12 @@ def _parse_cloze(lines):
     bank = []
     for line in bank_text.splitlines():
         for cell in line.split("|"):
-            match = re.match(r"\s*([A-O])\)\s*(.+?)\s*$", cell)
-            if not match:
-                continue
-            text = re.sub(r"\s+", " ", match.group(2)).strip(" -|")
-            if text and len(text) < 80:
-                bank.append({"key": match.group(1), "text": text})
+            for match in re.finditer(
+                r"([A-O])\)\s*(.*?)(?=\s+[A-O]\)|$)", cell
+            ):
+                text = re.sub(r"\s+", " ", match.group(2)).strip(" -|")
+                if text and len(text) < 80:
+                    bank.append({"key": match.group(1), "text": text})
     dedup = {}
     for option in bank:
         dedup.setdefault(option["key"], option)
@@ -290,7 +298,7 @@ def _parse_matching(lines):
     body_lines = body.splitlines()
     first_para = None
     for index, line in enumerate(body_lines):
-        if re.match(r"^[A-O]\)\s", _strip_markdown(line)):
+        if re.match(r"^[A-Z]\)\s*", _strip_markdown(line)):
             first_para = index
             break
     if first_para is None:
@@ -306,7 +314,7 @@ def _parse_matching(lines):
         line = _strip_markdown(body_lines[index])
         if QUESTION_RE.match(line) and int(QUESTION_RE.match(line).group(1)) >= 36:
             break
-        if re.match(r"^[A-O]\)\s", line):
+        if re.match(r"^[A-Z]\)\s*", line):
             last_para = index
     questions_text = "\n".join(body_lines[last_para + 1 :])
     questions, missing = _parse_question_text(questions_text, 36, 45)
@@ -315,7 +323,7 @@ def _parse_matching(lines):
     current = None
     for line in body_lines[first_para : last_para + 1]:
         stripped = _strip_markdown(line)
-        match = re.match(r"^([A-O])\)\s*(.*)$", stripped)
+        match = re.match(r"^([A-Z])\)\s*(.*)$", stripped)
         if match:
             current = match.group(1)
             paragraphs[current] = match.group(2).strip()
@@ -449,8 +457,74 @@ def parse_translation(part):
     }
 
 
+def _repair_reading_tail(markdown):
+    """Move reading pages printed after Part IV back before the translation."""
+    match = re.search(
+        r"(?m)^\s*#*\s*Part\s*(?:IV|Ⅳ|4)\b", markdown, re.I
+    )
+    if not match:
+        return markdown
+    head, tail = markdown[: match.start()], markdown[match.start() :]
+    lines = tail.splitlines()
+    start = None
+    for index, line in enumerate(lines[1:], 1):
+        stripped = _strip_markdown(line)
+        numbered = re.match(r"^(\d{2})\s*[.．、]\s", stripped)
+        if numbered and 46 <= int(numbered.group(1)) <= 55:
+            start = index
+            break
+        if re.match(r"^Passage\s+(Two|Three)\b", stripped, re.I):
+            start = index
+            break
+    if start is None:
+        return markdown
+    orphan = "\n".join(lines[start:]).strip()
+    rest = "\n".join(lines[:start]).rstrip()
+    return head.rstrip() + "\n\n" + orphan + "\n\n" + rest + "\n"
+
+
+def _repair_passage_order(markdown):
+    """Move questions 51-55 that were printed before the Passage Two heading."""
+    match = re.search(r"(?m)^\s*#*\s*Passage\s+Two\b", markdown)
+    if not match:
+        return markdown
+    head, tail = markdown[: match.start()], markdown[match.start() :]
+    lines = head.splitlines()
+    start = None
+    for index in range(len(lines) - 1, -1, -1):
+        if re.match(r"^\s*51\s*[.．、]\s", lines[index]):
+            start = index
+            break
+    if start is None:
+        return markdown
+    end = start
+    while end < len(lines) and (
+        re.match(r"^\s*5[1-5]\s*[.．、]\s", lines[end]) or not lines[end].strip()
+    ):
+        end += 1
+    block = [line for line in lines[start:end] if line.strip()]
+    head = "\n".join(lines[:start] + lines[end:])
+    marker = re.search(
+        r"(?m)^\s*#*\s*Questions\s+51\s+to\s+55", tail, re.I
+    )
+    if not marker:
+        return markdown
+    insert = marker.end()
+    return (
+        head.rstrip()
+        + "\n\n"
+        + tail[:insert]
+        + "\n\n"
+        + "\n\n".join(block)
+        + "\n\n"
+        + tail[insert:].lstrip("\n")
+    )
+
+
 def parse_question_paper(text, meta=None):
-    markdown = normalize_markdown(text, meta)
+    markdown = _repair_passage_order(
+        _repair_reading_tail(normalize_markdown(text, meta))
+    )
     meta = meta or {}
     level = meta.get("level", "cet4")
     parts = split_parts(markdown)

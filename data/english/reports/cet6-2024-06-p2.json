@@ -1,0 +1,60 @@
+{
+  "paper": "cet6-2024-06-p2",
+  "warnings": [],
+  "sections": {
+    "cet6-2024-06-p2-writing": {
+      "kind": "writing",
+      "questions": 1
+    },
+    "cet6-2024-06-p2-listening-a": {
+      "kind": "listening_conversation",
+      "questions": 8
+    },
+    "cet6-2024-06-p2-listening-b": {
+      "kind": "listening_passage",
+      "questions": 7
+    },
+    "cet6-2024-06-p2-listening-c": {
+      "kind": "listening_passage",
+      "questions": 10
+    },
+    "cet6-2024-06-p2-cloze": {
+      "kind": "banked_cloze",
+      "questions": 10
+    },
+    "cet6-2024-06-p2-matching": {
+      "kind": "matching",
+      "questions": 10
+    },
+    "cet6-2024-06-p2-reading-1": {
+      "kind": "careful_reading",
+      "questions": 5
+    },
+    "cet6-2024-06-p2-reading-2": {
+      "kind": "careful_reading",
+      "questions": 5
+    },
+    "cet6-2024-06-p2-translation": {
+      "kind": "translation",
+      "questions": 1
+    }
+  },
+  "overrides": [
+    "answers"
+  ],
+  "parser": {
+    "parts": [
+      "writing",
+      "listening",
+      "reading",
+      "translation"
+    ],
+    "missing": {}
+  },
+  "audio": {
+    "file": "cet6-2024-06-p2.mp3",
+    "duration_ms": 1565727,
+    "b_ms": 429650,
+    "c_ms": 814450
+  }
+}

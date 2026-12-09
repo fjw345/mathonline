@@ -1,6 +1,6 @@
 # 英语四六级真题
 
-更新：2026-12-05。本文记录英语题库的拆分口径、构建脚本和上线步骤；接口和字段以代码为准。
+更新：2026-12-09。本文记录英语题库的拆分口径、构建脚本和上线步骤；接口和字段以代码为准。
 
 ## 1. 功能与拆分口径
 
@@ -25,15 +25,27 @@
 
 ## 2. 当前批次范围
 
-`data/english-exams-manifest.json` 当前收录 3 套完整试卷、27 个答题组、171 道题：
+`data/english-exams-manifest.json` 当前收录 5 个考次、30 套可导入试卷、269 个答题组、1705 道题：
 
-| 试卷 | 组数 | 说明 |
-| --- | --- | --- |
-| `cet4-2025-12-p1` | 9 | 2025 年 12 月四级第一套 |
-| `cet6-2025-12-p1` | 9 | 2025 年 12 月六级第一套 |
-| `cet6-2025-12-p2` | 9 | 2025 年 12 月六级第二套 |
+| 考次 | 四级 | 六级 | 答题组 |
+| --- | --- | --- | --- |
+| 2026 年 6 月 | 3 套 | 3 套 | 54 |
+| 2025 年 12 月 | 3 套 | 3 套 | 54 |
+| 2025 年 6 月 | 3 套 | 3 套 | 54 |
+| 2024 年 12 月 | 3 套 | 3 套 | 53 |
+| 2024 年 6 月 | 3 套 | 3 套 | 54 |
 
-2026 年 6 月等批次的解析 PDF 只提供“本套独有”的写作/阅读，听力与仔细阅读标注为与其他套重复，没有可用的 1–55 答案；四级第二套的真题 PDF 还缺第 49 题。构建器会拒绝这些半套内容，不把缺口写进线上题库。补齐时优先找官方完整解析，或按套卷补 `overrides` 后重跑构建，而不是猜答案。
+除 2024 年 12 月四级第二套外，每套卷均为 9 个答题组、57 道题（写作 1、听力 25、选词 10、长篇 10、仔细阅读 10、翻译 1）；四级第二套删除了文章缺失的仔细阅读第二组，为 8 组、52 题。
+
+- 每个考次的第三套按官方说明复用第二套听力音频；部分套卷的仔细阅读第二篇也与第二套共用，构建器会从第二套补全缺失的听力/阅读组，并复用对应答案。
+- 2025 年 12 月四级第二套的真题 PDF 本身漏排第 49 题，题库按同一 PDF 第 7 页的文本用 `overrides` 的 `questions` 补录题干和四个选项，答案取解析给出的 C。
+- 2026 年 6 月的解析 PDF 把题干和选项放在 HTML 表格中、答案写成“解析答案为X”，部分套卷省略了听力原文；缺失的原文已用硅基流动 Qwen3-ASR 按听力组转写并写入 `transcript`，文首标注“未找到原文。以下是 TTS 模型识别的结果”。
+- 2024 年 12 月四级第二套的源 MP3 文件头损坏（ffmpeg 只能解出 90 秒），改用同目录考次“听力专项训练”中的同一套音频副本，并在 `overrides` 里记录 `audio_source`。
+- 2024 年 6 月六级三套的真题和解析 PDF 均为扫描版，其中两套的“Part IV Translation”被 OCR 成“Part N Translation”，构建器已统一修正。
+- 其余历史批次（2019–2023）源资料尚未处理；本次只交付上述 5 个考次。
+- ASR 转写记录保存在 `data/english/asr-transcripts.json`；文首统一标注“未找到原文。以下是 TTS 模型识别的结果”，作为机器识别文本留存。
+- 4 套各有一道听力题原卷只印选项、解析也未给题干（2024-06 四级第二/三套第 11 题、2024-06 六级第一套第 8 题、2025-06 六级第一套第 3 题）；这些题干在音频中给出，属正常听力题形式。
+- 2024 年 12 月四级第二套的仔细阅读第二篇原文在源 PDF 中截断，已按“用户无法作答就不显示”的要求删除该组 5 题，不再出现在清单和前端。
 
 ## 3. 数据结构
 
@@ -60,7 +72,7 @@ MinerU 使用 `basic` 档的原因：CET 真题正文是印刷体，ONNX 版面+
 ### 3.2 生成清单
 
 ```bash
-python -X utf8 scripts/english/build.py --sessions 2025-12 2026-06
+python -X utf8 scripts/english/build.py --sessions 2024-06 2024-12 2025-06 2025-12 2026-06
 ```
 
 - 默认从 `E:\GitRepo\local\四六级真题\C01 大学英语四六级\大学生英语四六级` 发现试卷；可用 `ENGLISH_EXAM_ROOT` 或 `--root` 覆盖。
@@ -73,6 +85,19 @@ python -X utf8 scripts/english/build.py --sessions 2025-12 2026-06
   - `data/english/audio/<paper>.mp3`：80 kbps 单声道音频包，**不提交 Git**。
 - 听力时间点从 Whisper 转写里找 “Section B / Section C / three passages” 等线索，可用 `data/english/audio-timings.json` 按音频 sha256 或文件名人工覆盖。
 
+### 3.2.1 后处理（必须）
+
+`build.py` 只生成原始清单，之后必须运行：
+
+```bash
+python -X utf8 scripts/apply_english_postprocess.py --dry-run
+python -X utf8 scripts/apply_english_postprocess.py
+```
+
+- 读取 `data/english/postprocess.json`，执行三类可复现修正：删除源资料不可用的阅读组、把 ASR 转写写入 `transcript`、把第三套复用的听力原文从第二套复制过去。
+- ASR 原文在 `data/english/asr-transcripts.json`；脚本统一加“未找到原文。以下是 TTS 模型识别的结果”说明，不把机器识别文本冒充官方原文。
+- 脚本是幂等的：重复运行不会重复加前缀、不会重复删组；`--dry-run` 只报告变更数量，不写文件。
+
 ### 3.3 人工覆盖
 
 OCR 偶发截断或答案句式特殊时，在 `data/english/overrides/<paper>.json` 写最小修正：
@@ -81,6 +106,7 @@ OCR 偶发截断或答案句式特殊时，在 `data/english/overrides/<paper>.j
 {
   "answers": {"1": "A"},
   "options": {"6": {"D": "It could be rewrapped and sold by the budget supermarket."}},
+  "questions": {"49": {"stem": "...", "options": {"A": "...", "B": "...", "C": "...", "D": "..."}}},
   "stems": {"16": "..."},
   "explanations": {"50": "..."},
   "passages": {"banked_cloze": "..."},
@@ -89,6 +115,8 @@ OCR 偶发截断或答案句式特殊时，在 `data/english/overrides/<paper>.j
   "audio": {"b_ms": 394710, "c_ms": 786100}
 }
 ```
+
+`questions` 只用于源 PDF 漏排整题、但同页仍有官方文本的情况；构建器按题号插入到对应的仔细阅读组，不从解析中文译文倒推英文题干。`audio` 也可写到 `data/english/audio-timings.json`，按音频文件名或 sha256 覆盖 Section B/C 边界。
 
 构建报告会列出实际覆盖项。修正后重跑 `build.py` 即可；OCR 缓存命中，通常几秒完成。
 
@@ -132,6 +160,8 @@ OCR 偶发截断或答案句式特殊时，在 `data/english/overrides/<paper>.j
 后端新增 `/api/v1/english/*` 路由；前端新增 `/english`、`/english/:id` 页面和“英语四六级”导航。代码回滚不等于数据库回滚；新表是纯新增，旧代码不会读取。
 
 ### 6.3 导入题库与音频
+
+本次 30 套题库的完整运维步骤、校验 SQL 和回滚方案见 [2026-12-09 上线手册](english-exams-release-20261209.md)。
 
 音频包与清单分开交付：
 
