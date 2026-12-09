@@ -1,0 +1,12 @@
+{
+  "asr_transcripts": "data/english/asr-transcripts.json",
+  "asr_note": "未找到原文。以下是 TTS 模型识别的结果：\n\n",
+  "copy_listening_transcripts": {
+    "cet4-2026-06-p3": "cet4-2026-06-p2",
+    "cet6-2026-06-p3": "cet6-2026-06-p2",
+    "cet6-2024-12-p3": "cet6-2024-12-p2"
+  },
+  "drop_sections": {
+    "cet4-2024-12-p2-reading-2": "源 PDF 缺失 Passage Two 正文，用户无法作答，按要求删除"
+  }
+}

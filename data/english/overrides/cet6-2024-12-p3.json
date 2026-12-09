@@ -1,0 +1,26 @@
+{
+  "audio_source": "data/english/audio/cet6-2024-12-p2.mp3",
+  "banks": {
+    "banked_cloze": {
+      "A": "applaud",
+      "B": "casualty",
+      "C": "exclude",
+      "D": "extent",
+      "E": "group",
+      "F": "hierarchical",
+      "G": "immediate",
+      "H": "incredibly",
+      "I": "moderate",
+      "J": "mortality",
+      "K": "overt",
+      "L": "praiseworthy",
+      "M": "probe",
+      "N": "sceptically",
+      "O": "unequal"
+    }
+  },
+  "audio": {
+    "b_ms": 432910,
+    "c_ms": 849170
+  }
+}

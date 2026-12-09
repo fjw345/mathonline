@@ -95,7 +95,7 @@ def transcribe(audio):
     from .mineru import wsl_path
 
     command = (
-        "export HOME=/home/aaa; cd /mnt/e/GitRepo/mathonline; "
+        f"export HOME=/home/aaa; cd {wsl_path(ROOT)}; "
         "/home/aaa/venvs/whisper/bin/python -X utf8 "
         "scripts/english/whisper_cli.py "
         f"'{wsl_path(audio)}' '{wsl_path(cache)}' base.en"

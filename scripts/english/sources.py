@@ -102,7 +102,7 @@ def discover(root=None, sessions=(), levels=("cet4", "cet6")):
             by_set = {}
             for path in files:
                 name = path.name
-                if path.suffix.lower() == ".mp3" and "听力" in name:
+                if path.suffix.lower() == ".mp3":
                     number = _set_number(name)
                     if number:
                         by_set.setdefault(number, {}).setdefault("audio", []).append(path)

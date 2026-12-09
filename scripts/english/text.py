@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 PAGE_RE = re.compile(r"^<!--\s*page\s+(\d+)\s+of\s+(\d+)\s*-->\s*$", re.I)
-OPTION_RE = re.compile(r"(?:^|(?<=\s))([A-O])\)\s*")
+OPTION_RE = re.compile(r"(?:^|(?<=[\s.!?;:·•]))([A-O])\)\s*")
 QUESTION_RE = re.compile(
     r"^\s*(?:#{1,6}\s*)?\*{0,2}(\d{1,2})\s*[.．、]\s*\*{0,2}\s*(.*)$"
 )
@@ -40,6 +40,10 @@ def normalize_markdown(text: str, meta: dict | None = None) -> str:
         text = text.replace(wrong, right)
     # Escaped blanks (``\_26\_``) are noise once the cloze parser rebuilds them.
     text = text.replace("\\_", "")
+    text = re.sub(r"\s*淘宝\s*[:：]?\s*谈辰图书企业店\s*", " ", text)
+    text = re.sub(r"(?m)^\s*(?:淘宝|谈辰图书企业店)\s*$", "", text)
+    text = re.sub(r"\s*(?:淘宝|谈辰)\s*", " ", text)
+    text = re.sub(r"</?u>", "", text)
     text = re.sub(r"(\d)(words?)\b", r"\1 \2", text)
     out = []
     page_no = 0
@@ -55,7 +59,7 @@ def normalize_markdown(text: str, meta: dict | None = None) -> str:
             continue
         if line in {"口", "音频", "|", "｜"}:
             continue
-        if re.search(r"QR\s*code|二维码", line, re.I) and len(line) < 400:
+        if re.search(r"QR\s*code|二维码", line, re.I) and len(line) < 120:
             continue
         if _is_footer(line, stem_words, page_no):
             continue
@@ -66,7 +70,16 @@ def normalize_markdown(text: str, meta: dict | None = None) -> str:
         if line == "" and (not cleaned or cleaned[-1] == ""):
             continue
         cleaned.append(line)
-    return "\n".join(cleaned).strip()
+    text = "\n".join(cleaned).strip()
+    text = re.sub(r"(?m)^(\s*#*\s*Part)\s*N\b", r"\1 IV", text)
+    if not re.search(r"Part\s*[IVXⅠⅡⅢⅣ1-4]+\s*[^\n]{0,40}Listening", text, re.I):
+        text = re.sub(
+            r"(?m)^(\s*Directions:\s*In this section, you will hear)",
+            r"Part II Listening Comprehension\n\n\1",
+            text,
+            count=1,
+        )
+    return text
 
 
 def _is_footer(line: str, words, page_no: int) -> bool:
@@ -107,7 +120,14 @@ def split_options(text: str, letters: str = "ABCDEFGHIJKLMNO"):
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
         value = text[match.end() : end].strip()
-        value = re.sub(r"\s+", " ", value).strip(" |")
+        value = re.split(
+            r"\s+(?:are|is)\s+based\s+on\s+the\s+following\s+passage",
+            value,
+            maxsplit=1,
+            flags=re.I,
+        )[0]
+        value = value.split("##", 1)[0]
+        value = re.sub(r"\s+", " ", value).strip(" |·•")
         if value:
             options.append({"key": match.group(1), "text": value})
     dedup = {}
@@ -118,6 +138,14 @@ def split_options(text: str, letters: str = "ABCDEFGHIJKLMNO"):
 
 def question_blocks(lines, low: int, high: int):
     """Group lines into {number: text} inside an inclusive number range."""
+    numbers = "|".join(str(number) for number in range(low, high + 1))
+    lines = [
+        part
+        for line in lines
+        for part in re.split(
+            rf"\s+(?=(?:{numbers})\.\s+[A-Z])", line
+        )
+    ]
     blocks = []
     current = None
     for line in lines:
@@ -133,7 +161,10 @@ def question_blocks(lines, low: int, high: int):
         blocks.append(current)
     result = {}
     for number, text in blocks:
-        result.setdefault(number, text)
+        if number in result:
+            result[number] += "\n" + text
+        else:
+            result[number] = text
     return result
 
 
@@ -155,18 +186,31 @@ def find_answer(text: str, allowed="ABCDEFGHIJKLMNO"):
     allowed_set = set(allowed)
     strong = []
     patterns = (
-        r"正确答案(?:是|为|[:：])?\s*([A-O])",
-        r"答案解析\s*[:：]?\s*([A-O])",
-        r"答案(?:是|为|[:：])\s*([A-O])\s*项?",
+        r"(?m)^\s*([A-Z])\s*[。．.]\s*(?:根据题干|根据|定位|由题干)",
+        r"(?m)^\s*([A-Z])\)\s*【(?:语法判断|精析|定位|考点)",
+        r"故\s*([A-Z])\)[^。；\n]{0,80}?为答案",
+        r"故答案选\s*([A-Z])",
+        r"([A-Z])\s*为正确答案",
+        r"(?:所以)?此题选\s*([A-Z])",
+        r"([A-Z])\s*选项[^。；\n]{0,120}?故为答案",
+        r"([A-Z])\s*项[^。；\n]{0,100}?故为答案",
+        r"正确答案(?:是|为|[:：])?\s*([A-Z])",
+        r"答案解析\s*[:：]?\s*([A-Z])",
+        r"解析\s*答案\s*(?:是|为|[:：])?\s*\$?\s*([A-Z])\b",
+        r"答案(?:是|为|[:：])\s*[析解]?\s*([A-Z])\s*项?",
         r"故答案(?:是|为)?\s*([A-O])",
         r"选项\s*([A-O])\s*(?:是|为)?\s*正确答案",
         r"选项\s*([A-O])[^。；\n]{0,40}?(?:正确|正确答案)",
         r"选项\s*([A-O])[^。；\n]{0,100}?故为正确答案",
+        r"选项\s*[析解]?\s*([A-Z])[^。；\n]{0,120}?故为正确(?:选项|答案)",
+        r"([A-Z])\s*选项[^。；\n]{0,120}?(?:正确|相符|符合|一致)",
         r"([A-O])\s*项[^。；\n]{0,24}?(?:相符|一致|符合|正确|正确答案)",
         r"([A-O])\s*项[^。；\n]{0,100}?故为正确答案",
         r"([A-O])\s*项[^。；\n]{0,140}?故[^。；\n]{0,12}正确答案",
         r"故\s*([A-O])\s*(?:为|是)?\s*正确(?:选项|答案)",
         r"故(?:选|选项)\s*([A-O])(?=\s*(?:正确|项|。|，|,|$))",
+        r"故[^。；\n]{0,8}选\s*([A-Z])",
+        r"本题选\s*([A-Z])",
         r"应(?:选|选择)\s*([A-O])",
     )
     for pattern in patterns:

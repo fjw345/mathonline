@@ -1,8 +1,6 @@
 {
   "paper": "cet6-2025-12-p2",
-  "warnings": [
-    "未识别答案：15,16"
-  ],
+  "warnings": [],
   "sections": {
     "cet6-2025-12-p2-writing": {
       "kind": "writing",

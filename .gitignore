@@ -44,6 +44,7 @@ frontend/dist/
 data/uploads/
 data/assets/
 data/english/audio/
+data/english/audio.zip
 output/
 
 # MinerU local document store (created when the CLI runs from the repo root)

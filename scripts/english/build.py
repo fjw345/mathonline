@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,7 +27,7 @@ from backend.exam_models import ExamManifest  # noqa: E402
 from scripts.english import audio, mineru  # noqa: E402
 from scripts.english.answers import parse_analysis  # noqa: E402
 from scripts.english.paper import parse_question_paper  # noqa: E402
-from scripts.english.sources import discover  # noqa: E402
+from scripts.english.sources import DEFAULT_ROOT, discover  # noqa: E402
 
 DATA = ROOT / "data" / "english"
 OVERRIDES = DATA / "overrides"
@@ -77,6 +78,43 @@ def _apply_option_overrides(sections, overrides):
             question["stem"] = stem
 
 
+def _apply_question_overrides(sections, overrides):
+    """Insert a question that OCR dropped from the paper (official text only)."""
+    for number, payload in (overrides.get("questions") or {}).items():
+        number = int(number)
+        if any(
+            question["number"] == number
+            for section in sections
+            for question in section["questions"]
+        ):
+            continue
+        target = None
+        for section in sections:
+            numbers = [question["number"] for question in section["questions"]]
+            if (
+                section["kind"] == "careful_reading"
+                and numbers
+                and min(numbers) <= number <= max(numbers) + 1
+            ):
+                target = section
+                break
+        if target is None:
+            continue
+        options = [
+            {"key": key, "text": text}
+            for key, text in sorted((payload.get("options") or {}).items())
+        ]
+        target["questions"].append(
+            {
+                "number": number,
+                "stem": payload.get("stem", ""),
+                "options": options,
+                "raw": "",
+            }
+        )
+        target["questions"].sort(key=lambda question: question["number"])
+
+
 def _apply_passage_overrides(sections, overrides):
     for kind, text in (overrides.get("passages") or {}).items():
         for section in sections:
@@ -90,11 +128,146 @@ def _apply_passage_overrides(sections, overrides):
                 ]
 
 
+def _reference_source(source):
+    """Find the same-session second set used as the shared-content source."""
+    from scripts.english.sources import discover
+
+    ref_id = f"{source.level}-{source.exam_date}-p2"
+    if ref_id == source.id:
+        return None
+    for candidate in discover(sessions=[source.exam_date])[0]:
+        if candidate.id == ref_id:
+            return candidate
+    return None
+
+
+def _reference_bundle(source, report):
+    ref = _reference_source(source)
+    if not ref:
+        return None
+    qtext = mineru.parse_pdf(ref.question_pdf)
+    atext = mineru.parse_pdf(ref.analysis_pdf)
+    ref_sections, _ = parse_question_paper(
+        qtext, {"title": ref.title, "level": ref.level}
+    )
+    ref_analysis = parse_analysis(atext, {"title": ref.title})
+    ref_overrides = load_overrides(ref.id)
+    if ref_overrides:
+        _apply_option_overrides(ref_sections, ref_overrides)
+        for number, letter in (ref_overrides.get("answers") or {}).items():
+            entry = ref_analysis["answers"].setdefault(int(number), {})
+            entry["answer"] = letter
+            entry["ambiguous"] = False
+        for number, explanation in (ref_overrides.get("explanations") or {}).items():
+            ref_analysis["answers"].setdefault(int(number), {})[
+                "explanation"
+            ] = explanation
+    report["reference"] = ref.id
+    return ref_sections, ref_analysis
+
+
+def _merge_reference_answers(analysis, sections, ref_analysis):
+    for section in sections:
+        for question in section["questions"]:
+            info = ref_analysis["answers"].get(question["number"])
+            if info and info.get("answer"):
+                analysis["answers"][question["number"]] = dict(info)
+
+
+def _fill_shared_sections(source, sections, analysis, report):
+    """Complete a third set that only prints its unique parts.
+
+    Official multi-set papers share listening (and sometimes one careful
+    reading passage) with the second set.  Those sections are copied from
+    the second set so the paper still covers 1-55 without guessing answers.
+    """
+    bundle = _reference_bundle(source, report)
+    if not bundle:
+        return sections
+    ref_sections, ref_analysis = bundle
+    hearing = [
+        section
+        for section in sections
+        if section["kind"].startswith("listening_") and section["questions"]
+    ]
+    if not hearing:
+        ref_listening = [
+            section
+            for section in ref_sections
+            if section["kind"].startswith("listening_")
+        ]
+        sections = [
+            section
+            for section in sections
+            if not section["kind"].startswith("listening_")
+        ]
+        index = next(
+            (i for i, section in enumerate(sections) if section["kind"] == "writing"),
+            -1,
+        ) + 1
+        sections[index:index] = ref_listening
+        _merge_reference_answers(analysis, ref_listening, ref_analysis)
+        report["reuse"] = sorted(set(report.get("reuse", [])) | {"listening"})
+
+    numbers = {
+        question["number"]
+        for section in sections
+        if section["kind"] == "careful_reading"
+        for question in section["questions"]
+    }
+    if 46 in numbers and 51 not in numbers:
+        ref_second = [
+            section
+            for section in ref_sections
+            if section["kind"] == "careful_reading" and section["letter"] == "C2"
+        ]
+        if ref_second:
+            index = max(
+                i
+                for i, section in enumerate(sections)
+                if section["kind"] == "careful_reading"
+            ) + 1
+            sections[index:index] = ref_second
+            _merge_reference_answers(analysis, ref_second, ref_analysis)
+            report["reuse"] = sorted(
+                set(report.get("reuse", [])) | {"reading-2"}
+            )
+    elif 51 in numbers and 46 not in numbers:
+        ref_first = [
+            section
+            for section in ref_sections
+            if section["kind"] == "careful_reading" and section["letter"] == "C1"
+        ]
+        if ref_first:
+            index = min(
+                i
+                for i, section in enumerate(sections)
+                if section["kind"] == "careful_reading"
+            )
+            sections[index:index] = ref_first
+            _merge_reference_answers(analysis, ref_first, ref_analysis)
+            report["reuse"] = sorted(
+                set(report.get("reuse", [])) | {"reading-1"}
+            )
+    analysis["transcripts"].update(ref_analysis.get("transcripts") or {})
+    return sections
+
+
 def _audio_payload(source, overrides, report):
     if not source.audio:
         raise BuildError("缺少听力音频")
     target = AUDIO_DIR / (source.id + ".mp3")
-    audio.encode(source.audio, target)
+    source_audio = overrides.get("audio_source") or source.audio
+    source_audio = str(source_audio).replace(
+        "${ENGLISH_EXAM_ROOT}",
+        os.getenv("ENGLISH_EXAM_ROOT") or str(DEFAULT_ROOT),
+    )
+    source_audio = Path(source_audio)
+    if not source_audio.is_absolute():
+        source_audio = ROOT / source_audio
+    if overrides.get("audio_source") and target.is_file():
+        target.unlink()
+    audio.encode(source_audio, target)
     metadata = audio.probe(target)
     timing = audio.detect_timings(target, overrides.get("audio"))
     report["audio"] = {
@@ -151,8 +324,10 @@ def _normalise_section(section, paper_id, questions_answers, analysis, report):
                         f"{[item['key'] for item in question.get('options', [])]}"
                     )
             correct = info["answer"]
-            valid = {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K",
-                     "L", "M", "N", "O"}
+            valid = {option["key"] for option in section.get("bank") or []} or {
+                "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K",
+                "L", "M", "N", "O",
+            }
             if correct not in valid:
                 raise BuildError(f"第 {question['number']} 题答案无效：{correct}")
         questions.append(
@@ -214,9 +389,11 @@ def build_paper(source, force=False):
         question_text, {"title": source.title, "level": source.level}
     )
     analysis = parse_analysis(analysis_text, {"title": source.title})
-    report["warnings"].extend(analysis["warnings"])
     report["parser"] = parser_report
+    if source.paper_no == 3:
+        sections = _fill_shared_sections(source, sections, analysis, report)
     _apply_option_overrides(sections, overrides)
+    _apply_question_overrides(sections, overrides)
     _apply_passage_overrides(sections, overrides)
     if overrides.get("writing"):
         analysis["writing"] = overrides["writing"]
@@ -234,6 +411,18 @@ def build_paper(source, force=False):
         answers[int(number)]["ambiguous"] = False
     for number, explanation in (overrides.get("explanations") or {}).items():
         answers.setdefault(int(number), {})["explanation"] = explanation
+
+    missing = [
+        number for number in range(1, 56) if not answers.get(number, {}).get("answer")
+    ]
+    ambiguous = [
+        number
+        for number, info in answers.items()
+        if info.get("ambiguous") and info.get("answer")
+    ]
+    report["warnings"] = (["未识别答案：" + ",".join(map(str, missing))] if missing else []) + (
+        ["答案需复核：" + ",".join(map(str, sorted(ambiguous)))] if ambiguous else []
+    )
 
     built = []
     for order, section in enumerate(sections, 1):

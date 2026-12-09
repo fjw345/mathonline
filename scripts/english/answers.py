@@ -21,6 +21,27 @@ NOISE_RE = re.compile(
 HEADING_RE = re.compile(
     r"^(#+\s*)?(News Report|Conversation|Passages?|Section|Part)\b", re.I
 )
+TABLE_TAG_RE = re.compile(r"</?(?:table|tr|td|th|thead|tbody)[^>]*>", re.I)
+
+
+def _expand_tables(lines):
+    """Flatten OCR ``<table>`` rows into lines question_blocks can match.
+
+    2026-06 and some newer answer books put each question and its four
+    options inside one HTML table row; without this the block scanner never
+    sees a line that starts with the question number.
+    """
+    expanded = []
+    for line in lines:
+        if "<table" not in line.lower():
+            expanded.append(line)
+            continue
+        text = re.sub(r"<br\s*/?>", "\n", line, flags=re.I)
+        text = re.sub(r"</t[dh]>", " ", text, flags=re.I)
+        text = re.sub(r"</tr>", "\n", text, flags=re.I)
+        text = TABLE_TAG_RE.sub("", text)
+        expanded.extend(text.splitlines())
+    return expanded
 
 
 def _is_noise(line: str) -> bool:
@@ -82,16 +103,16 @@ def _block_stem(raw: str) -> str:
     return english_stem(stem)
 
 
-def parse_answer_blocks(lines, low, high):
+def parse_answer_blocks(lines, low, high, allowed="ABCDEFGHIJKLMNO"):
     """Return {number: answer info} for one part of the analysis PDF."""
-    text = "\n".join(lines)
+    text = "\n".join(_expand_tables(lines))
     blocks = question_blocks(text.splitlines(), low, high)
     result = {}
     for number, raw in blocks.items():
-        letter, ambiguous = find_answer(raw, "ABCDEFGHIJKLMNO")
+        letter, ambiguous = find_answer(raw, allowed)
         if not letter:
             heading = re.match(
-                r"^\s*(?:#{1,6}\s*)?\d{1,2}\s*[.．、]\s*([A-O])\)", raw
+                r"^\s*(?:#{1,6}\s*)?\d{1,2}\s*[.．、]\s*([A-Z])\)", raw
             )
             if heading:
                 letter = heading.group(1)
@@ -102,6 +123,37 @@ def parse_answer_blocks(lines, low, high):
             "stem": _block_stem(raw),
             "explanation": _block_explanation(raw),
         }
+    return result
+
+
+def _inline_answers(lines, low, high):
+    """Map ``解析答案为B)。句[3]`` style lines by their bracketed number.
+
+    Some 2026-06 answer books group transcripts and explanations out of
+    numeric order, so block position alone assigns an answer to the wrong
+    question.
+    """
+    result = {}
+    for line in lines:
+        text = clean_line(line)
+        if "句[" not in text:
+            continue
+        numbers = re.findall(r"句\[(\d+)", text)
+        if not numbers:
+            continue
+        number = int(numbers[0])
+        if not low <= number <= high:
+            continue
+        letter = ""
+        match = re.search(r"解析答案为\s*\$?\s*([A-D])", text)
+        if match:
+            letter = match.group(1)
+        else:
+            match = re.search(r"([A-D])\)\s*项为正确答案", text)
+            if match:
+                letter = match.group(1)
+        if letter:
+            result[number] = {"answer": letter, "explanation": text}
     return result
 
 
@@ -170,6 +222,22 @@ def _english_paragraphs(text):
     return "\n\n".join(paragraphs)
 
 
+def _table_translation(lines):
+    """Pick the high-level reference translation from a two-column table."""
+    for label in ("高配版", "低配版"):
+        for line in lines:
+            stripped = line.strip()
+            if not stripped.startswith("|") or label not in stripped:
+                continue
+            cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+            for index, cell in enumerate(cells):
+                if cell == label and index + 1 < len(cells):
+                    text = " ".join(cells[index + 1 :]).strip()
+                    if len(text) > 80:
+                        return text
+    return ""
+
+
 def _reference(lines, start_words, stop_words):
     text = "\n".join(lines)
     start = None
@@ -203,10 +271,20 @@ def parse_analysis(text, meta=None):
     warnings = []
     for part in parts:
         if part["kind"] == "listening":
-            answers.update(parse_answer_blocks(part["lines"], 1, 25))
+            parsed = parse_answer_blocks(part["lines"], 1, 25)
+            for number, info in _inline_answers(part["lines"], 1, 25).items():
+                entry = parsed.setdefault(number, {})
+                entry["answer"] = info["answer"]
+                entry["ambiguous"] = False
+                entry.setdefault("explanation", info["explanation"])
+            answers.update(parsed)
             transcripts = _section_transcripts(part["lines"])
         elif part["kind"] == "reading":
-            answers.update(parse_answer_blocks(part["lines"], 26, 55))
+            answers.update(
+                parse_answer_blocks(
+                    part["lines"], 26, 55, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                )
+            )
         elif part["kind"] == "writing":
             writing = _reference(
                 part["lines"],
@@ -217,6 +295,8 @@ def parse_analysis(text, meta=None):
             translation = _reference(
                 part["lines"], ("参考译文",), ("译点精析",)
             )
+            if not translation:
+                translation = _table_translation(part["lines"])
     missing = [number for number in range(1, 56) if not answers.get(number, {}).get("answer")]
     ambiguous = [
         number
