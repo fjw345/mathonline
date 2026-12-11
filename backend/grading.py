@@ -12,6 +12,7 @@ import unicodedata
 from contextvars import ContextVar
 
 from . import ai
+from . import config
 from .auth import now
 from .store import store
 
@@ -28,6 +29,10 @@ MAX_POINT_CHARS = 200
 MAX_REFERENCE_CHARS = 80
 MAX_INPUT_CHARS = 4000
 REL_TOL = 1e-9
+# 得分点缓存结构版本：v2 起每个得分点可携带答案原图坐标框（box），
+# 把它并入 answer_hash 使旧缓存（无 box）自动失效并重新生成。
+_RUBRIC_SCHEMA = ":v2"
+MAX_LOCATE_IMAGES = 5
 
 _TRAILING = "。．.，,；;：:！!？?、"
 _SPLIT = re.compile(r"[；;，]|或")
@@ -104,7 +109,7 @@ def rubric_for(problem, answer):
     problem_id = (problem or {}).get("id")
     if not problem_id:
         raise GradingUnavailable("题目缺少 ID，无法读取得分点")
-    reference = _answer_text(answer)
+    reference = _answer_text(answer) + _RUBRIC_SCHEMA
     digest = hashlib.sha256(reference.encode("utf-8")).hexdigest()
     if ai.personal_settings():
         digest = hashlib.sha256(
@@ -121,6 +126,7 @@ def rubric_for(problem, answer):
     if not ai.enabled():
         raise GradingUnavailable("AI 判分未配置")
     points = generate_rubric(problem, answer)
+    points = _attach_boxes(problem, answer, points)
     record = {
         "problem_id": problem_id,
         "answer_hash": digest,
@@ -204,10 +210,128 @@ def _judge_solution(problem, answer, submitted, rubric):
         current = verdicts.get(entry["id"])
         if current is None:
             raise GradingUnavailable("模型未判定全部得分点")
-        judged.append({"point": entry["point"], "hit": current[0], "note": current[1]})
+        item = {"point": entry["point"], "hit": current[0], "note": current[1]}
+        if isinstance(entry.get("box"), dict):
+            item["box"] = entry["box"]
+        judged.append(item)
     hits = sum(1 for item in judged if item["hit"])
     result = "correct" if hits == len(judged) else "incorrect"
     return _result(result, hits, len(judged), judged, ai.model_name())
+
+
+def _attach_boxes(problem, answer, points):
+    """为得分点补充答案原图上的坐标框；定位失败时各点 box 缺省（降级）。"""
+    boxes = _locate_boxes(problem, answer, points)
+    for entry, box in zip(points, boxes):
+        if box:
+            entry["box"] = box
+    return points
+
+
+def _locate_boxes(problem, answer, points):
+    """用视觉模型在答案原图上定位每个得分点的区域；失败返回全空列表。
+
+    答案图按 answer.images 顺序编号，坐标由模型按 0–1000 千分比输出，
+    这里归一化为 0–1。任何一步失败都不抛错，只返回空框（降级）。
+    """
+    empty = [None] * len(points)
+    image_ids = list((answer or {}).get("images") or [])[:MAX_LOCATE_IMAGES]
+    if not image_ids:
+        return empty
+    base_url, api_key, model = ai.vision_settings()
+    if not all((base_url, api_key, model)):
+        return empty
+    try:
+        from . import vision
+
+        data_urls = vision.answer_data_urls(image_ids, store)
+    except Exception:
+        return empty
+    if not data_urls:
+        return empty
+    messages = _locate_messages(data_urls, points)
+    try:
+        raw = ai.chat(
+            messages,
+            model=model,
+            base_url=base_url,
+            api_key=api_key,
+            timeout=config.AI_VISION_TIMEOUT,
+            max_tokens=2000,
+            json_mode=True,
+            retries=0,
+        )
+        payload = ai.json_object(raw)
+    except Exception:
+        return empty
+    return _coerce_boxes(payload, points, len(data_urls))
+
+
+def _locate_messages(data_urls, points):
+    lines = ["得分点列表："]
+    for entry in points:
+        lines.append(str(entry["id"]) + ". " + entry["point"])
+    intro = "下面是该题的参考答案原图，请在图中定位每个得分点对应的答案区域。"
+    instruction = (
+        "【要求】为每个得分点框出其对应的答案区域，坐标用 0 到 1000 的整数"
+        "表示相对整张图片的千分比位置，格式 [x1, y1, x2, y2]（左上角与右下角）。"
+        "若某得分点无法在图中定位，box 设为 null。"
+        '只返回 JSON：{"points": [{"id": 1, "box": [x1,y1,x2,y2]}, '
+        '{"id": 2, "box": null}]}；必须覆盖全部得分点，id 使用上面的编号。'
+    )
+    content = [
+        {"type": "text", "text": "\n".join([intro, "", *lines, "", instruction])}
+    ]
+    content.extend(
+        {"type": "image_url", "image_url": {"url": url}} for url in data_urls
+    )
+    return [
+        {"role": "system", "content": _SYSTEM},
+        {"role": "user", "content": content},
+    ]
+
+
+def _coerce_boxes(payload, points, image_count):
+    """解析视觉模型返回的坐标框，归一化为 0–1；无效项为空。"""
+    empty = [None] * len(points)
+    raw = payload.get("points")
+    if not isinstance(raw, list):
+        return empty
+    boxes = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        point_id = item.get("id")
+        if isinstance(point_id, str) and point_id.strip().isdigit():
+            point_id = int(point_id.strip())
+        if isinstance(point_id, bool) or not isinstance(point_id, int):
+            continue
+        box = item.get("box")
+        if not isinstance(box, list) or len(box) != 4:
+            continue
+        try:
+            x1, y1, x2, y2 = [float(v) for v in box]
+        except (TypeError, ValueError):
+            continue
+        if x1 >= x2 or y1 >= y2:
+            continue
+        # 兼容 0–1 与 0–1000 两种归一化口径。
+        scale = 1000.0 if max(x1, y1, x2, y2) > 1.0 else 1.0
+        if not (0 <= x1 <= x2 <= scale and 0 <= y1 <= y2 <= scale):
+            continue
+        image = item.get("image", 0)
+        if isinstance(image, bool) or not isinstance(image, int):
+            image = 0
+        if not (0 <= image < image_count):
+            image = 0
+        boxes[point_id] = {
+            "image": image,
+            "x": round(x1 / scale, 4),
+            "y": round(y1 / scale, 4),
+            "w": round((x2 - x1) / scale, 4),
+            "h": round((y2 - y1) / scale, 4),
+        }
+    return [boxes.get(entry["id"]) for entry in points]
 
 
 def _chat(messages):
@@ -256,7 +380,10 @@ def _coerce_points(value):
         text = text.strip() if isinstance(text, str) else ""
         if not text:
             continue
-        points.append({"id": len(points) + 1, "point": text[:MAX_POINT_CHARS]})
+        entry = {"id": len(points) + 1, "point": text[:MAX_POINT_CHARS]}
+        if isinstance(item, dict) and isinstance(item.get("box"), dict):
+            entry["box"] = item["box"]
+        points.append(entry)
     return points
 
 

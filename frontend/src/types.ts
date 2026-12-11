@@ -11,10 +11,18 @@ export interface User {
   role: "user" | "admin" | "moderator";
   avatar_url?: string;
 }
+export interface AiGradingBox {
+  image: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 export interface AiGradingPoint {
   point: string;
   hit: boolean;
   note: string;
+  box?: AiGradingBox;
 }
 export interface AiGrading {
   result: "correct" | "incorrect";
