@@ -1,30 +1,55 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { Expand, X, RefreshCw } from "lucide-vue-next";
 import type { ImageAsset } from "../types";
-defineProps<{ images: ImageAsset[]; label?: string }>();
+
+const props = defineProps<{
+  images: ImageAsset[];
+  label?: string;
+  compact?: boolean;
+  removable?: boolean;
+  disabled?: boolean;
+}>();
+defineEmits<{ remove: [id: string] }>();
+
 const dialog = ref<HTMLDialogElement>();
 const selected = ref<ImageAsset>();
 const failed = ref(new Set<string>());
 const retryKey = ref(0);
+const fallbacks = ref(new Set<string>());
+
 function open(img: ImageAsset) {
   selected.value = img;
   dialog.value?.showModal();
 }
-function fail(id: string) {
-  failed.value.add(id);
+function fail(img: ImageAsset) {
+  if (!fallbacks.value.has(img.id) && !img.url.startsWith("/api/v1/media/")) {
+    fallbacks.value.add(img.id);
+  } else failed.value.add(img.id);
 }
 function retry(id: string) {
   failed.value.delete(id);
   retryKey.value++;
 }
+function source(img: ImageAsset) {
+  return fallbacks.value.has(img.id) ? "/api/v1/media/" + img.id : img.url;
+}
+watch(
+  () => props.images,
+  (images) => {
+    if (selected.value && !images.some((img) => img.id === selected.value?.id))
+      dialog.value?.close();
+  },
+  { deep: true },
+);
 </script>
+
 <template>
-  <div class="gallery">
+  <div class="gallery" :class="{ 'gallery-compact': compact }">
     <div v-for="(img, index) in images" :key="img.id" class="image-piece">
       <div v-if="failed.has(img.id)" class="image-error">
         图片加载失败
-        <button class="button small" @click="retry(img.id)">
+        <button class="btn btn-secondary btn-sm" @click="retry(img.id)">
           <RefreshCw :size="15" />重新加载
         </button>
       </div>
@@ -36,12 +61,23 @@ function retry(id: string) {
       >
         <img
           :key="retryKey"
-          :src="img.url"
+          :src="source(img)"
           :width="img.width"
           :height="img.height"
           :alt="`${label || '题目'} · 第 ${index + 1} 张`"
-          @error="fail(img.id)"
+          loading="lazy"
+          decoding="async"
+          @error="fail(img)"
         /><span class="expand-hint"><Expand :size="14" /> 点击放大</span>
+      </button>
+      <button
+        v-if="removable"
+        class="gallery-remove"
+        :disabled="disabled"
+        :aria-label="`移除${label || '题目'}图片 ${index + 1}`"
+        @click="$emit('remove', img.id)"
+      >
+        <X :size="16" />
       </button>
       <small v-if="images.length > 1" class="piece-number"
         >{{ index + 1 }} / {{ images.length }}</small
@@ -51,6 +87,8 @@ function retry(id: string) {
   <dialog
     ref="dialog"
     class="image-dialog"
+    :aria-label="`${label || '题目'}原图预览`"
+    @close="selected = undefined"
     @click="
       (e: MouseEvent) => {
         if (e.target === dialog) dialog?.close();
@@ -58,7 +96,7 @@ function retry(id: string) {
     "
   >
     <button
-      class="icon-button dialog-close"
+      class="icon-btn dialog-close"
       @click="dialog?.close()"
       aria-label="关闭图片"
     >
@@ -67,9 +105,10 @@ function retry(id: string) {
     <p>原图查看 · 可使用浏览器缩放</p>
     <img
       v-if="selected"
-      :src="selected.url"
+      :src="source(selected)"
       :alt="label || '题目原图'"
       :style="{ minWidth: Math.min(selected.width, 1600) + 'px' }"
+      @error="fail(selected)"
     />
   </dialog>
 </template>

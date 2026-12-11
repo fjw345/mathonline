@@ -1,0 +1,38 @@
+{
+  "audio_source": "${ENGLISH_EXAM_ROOT}/四级真题/四级专项/【01】听力专项训练2016-2025.06/2016-2025.6四级听力音频/2024年12月四级听力音频第2套.mp3",
+  "answers": {
+    "9": "D",
+    "46": "B",
+    "47": "A",
+    "53": "A"
+  },
+  "questions": {
+    "48": {
+      "stem": "What did the author realise after talking to his friends?",
+      "options": {
+        "A": "They were as keen as he was on financial matters.",
+        "B": "The schooling system was to blame for his trouble.",
+        "C": "High schoolers knew nothing about the modern financial world.",
+        "D": "Financial courses were as unpopular as compulsory English classes."
+      }
+    },
+    "49": {
+      "stem": "What is the author's idea of a financial education course?",
+      "options": {
+        "A": "It should foresee students' needs after graduation.",
+        "B": "It should provide students with some basic knowledge.",
+        "C": "It should be taught the same way as English is taught.",
+        "D": "It should be integrated into high school education."
+      }
+    },
+    "50": {
+      "stem": "What would financial literacy do to young people?",
+      "options": {
+        "A": "Allow them to enter adulthood with financial security.",
+        "B": "Enable them to look after themselves without worrying about money.",
+        "C": "Render them confident and secure in terms of money management.",
+        "D": "Help them become familiar with the world of money."
+      }
+    }
+  }
+}

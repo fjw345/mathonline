@@ -6,7 +6,7 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException, Request
 
-from . import config
+from . import ai, config
 from .store import store
 
 
@@ -62,6 +62,23 @@ def session_cookies(response, token, refresh=None):
         )
 
 
+def avatar_url(profile):
+    asset_id = profile.get("avatar_asset_id") if profile else None
+    return "/api/v1/media/" + asset_id if asset_id else ""
+
+
+def public_user(user):
+    """Serialize only fields the frontend may see, with the avatar URL."""
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "nickname": user["nickname"],
+        "role": user["role"],
+        "created_at": user.get("created_at", ""),
+        "avatar_url": avatar_url(user),
+    }
+
+
 def profile_for_remote(user):
     existing = store.get("profiles", id=user["id"])
     if existing:
@@ -79,6 +96,7 @@ def profile_for_remote(user):
 
 
 def current_user(request: Request, required=True):
+    request.state.email_verified = False
     token = request.cookies.get("math_session") or request.headers.get(
         "authorization", ""
     ).removeprefix("Bearer ")
@@ -90,14 +108,22 @@ def current_user(request: Request, required=True):
             )
             if session and session["expires_at"] > now():
                 user = store.get("profiles", id=session["user_id"])
+                request.state.email_verified = bool(user)
         else:
             try:
                 remote = auth_request(
                     "GET", "user", headers={"Authorization": "Bearer " + token}
                 )
                 user = profile_for_remote(remote)
+                request.state.email_verified = bool(remote.get("email_confirmed_at"))
             except HTTPException:
                 pass
+    if user:
+        if getattr(request.state, "ai_key_user", None) != user["id"]:
+            ai.bind_user(user["id"])
+            request.state.ai_key_user = user["id"]
+    else:
+        ai.clear_user()
     if not user and required:
         raise HTTPException(401, "请先登录。")
     return user

@@ -6,20 +6,45 @@ from typing import Literal
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from PIL import Image, ImageOps, UnidentifiedImageError
+from pydantic import BaseModel, Field, SecretStr, StrictInt, ValidationError, field_validator
 
-from . import config
+from . import (
+    ai,
+    analysis,
+    config,
+    english,
+    grading,
+    mockexam,
+    outreach,
+    question_gen,
+    topics,
+    user_ai,
+    variants,
+    vision,
+)
 from .auth import (
     auth_request,
+    avatar_url,
     current_user,
     login_local,
     now,
     profile_for_remote,
+    public_user,
     register_local,
     require_admin,
     session_cookies,
@@ -49,6 +74,10 @@ app.add_middleware(
 
 @app.middleware("http")
 async def same_origin(request, call_next):
+    path = request.scope["path"]
+    if path.startswith("/api/v1/") and path.endswith("/"):
+        request.scope["path"] = path.removesuffix("/")
+
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") not in config.ORIGINS:
@@ -73,7 +102,9 @@ async def same_origin(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
     if request.url.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store"
+        # Only default to no-store; public avatars opt into browser caching.
+        if not response.headers.get("Cache-Control"):
+            response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -83,6 +114,32 @@ async def upstream_error(request, exc):
         "Upstream operation failed: %s", type(exc).__name__
     )
     return JSONResponse({"detail": "云端服务暂不可用，请稍后重试。"}, status_code=503)
+
+
+VALIDATION_FIELD_LABELS = {
+    "difficulty": "难度",
+    "email": "邮箱",
+    "image_ids": "作答图片",
+    "kind": "反馈类型",
+    "knowledge": "知识点",
+    "page": "页码",
+    "page_size": "每页题数",
+    "pageSize": "每页题数",
+    "password": "密码",
+    "q": "关键词",
+    "result": "结果",
+    "tag": "标签",
+    "type": "题型",
+    "year": "年份",
+}
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, exc: RequestValidationError):
+    location = exc.errors()[0]["loc"]
+    label = VALIDATION_FIELD_LABELS.get(location[1]) if len(location) > 1 else None
+    detail = f"请检查{label}参数。" if label else "请检查请求参数。"
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 class AuthInput(BaseModel):
@@ -122,10 +179,29 @@ class Assessment(BaseModel):
     revision: int = Field(ge=1)
 
 
+class GradingInput(BaseModel):
+    problem_version: int = Field(ge=1)
+    revision: int = Field(ge=1)
+
+
 class Content(BaseModel):
     body: str = Field(default="", max_length=20000)
     image_ids: list[str] = Field(default_factory=list, max_length=5)
     version: int | None = None
+
+
+class ExamAnswers(BaseModel):
+    answers: dict[str, list[str]] = Field(default_factory=dict)
+    revision: int | None = Field(default=None, ge=1)
+
+    @field_validator("answers")
+    @classmethod
+    def bound_answers(cls, value):
+        if len(value) > 80:
+            raise ValueError("答案数量超出限制")
+        if sum(len("".join(v)) for v in value.values()) > 60000:
+            raise ValueError("答案过长")
+        return value
 
 
 class Decision(BaseModel):
@@ -134,33 +210,80 @@ class Decision(BaseModel):
     version: int | None = None
 
 
-def asset_info(aid, repository=None):
+def asset_info(aid, repository=None, strict=True):
     repository = repository or store
     asset = repository.get("media_assets", id=aid)
     if not asset:
+        if not strict:
+            return None
         raise HTTPException(400, "图片不存在，请重新上传。")
     return {
         "id": aid,
-        "url": f"/api/v1/media/{aid}",
+        "url": getattr(repository, "image_urls", {}).get(aid, f"/api/v1/media/{aid}"),
         "width": asset["width"],
         "height": asset["height"],
     }
 
 
-def images_info(ids, repository=None):
-    return [asset_info(aid, repository) for aid in ids]
+def images_info(ids, repository=None, strict=True):
+    result = []
+    for aid in ids:
+        info = asset_info(aid, repository, strict)
+        if info:
+            result.append(info)
+    return result
+
+
+def ai_grading(user, pid, state, repository=None):
+    """Latest AI snapshot for one problem, shaped like the frontend AiGrading."""
+    repository = repository or store
+    row = repository.get("problem_grading", user_id=user["id"], problem_id=pid)
+    if (
+        not row
+        or row.get("problem_version") != state["problem_version"]
+        or row.get("submission_revision") != state["revision"]
+    ):
+        return None
+    return {
+        "result": row["result"],
+        "score": row["score"],
+        "max_score": row["max_score"],
+        "points": row.get("points") or [],
+        "model": row.get("model") or "",
+        "transcript": row.get("transcript") or "",
+        "created_at": row["created_at"],
+    }
+
+
+def grading_fallback(p, user, reason):
+    """AI 判分不可用时的降级响应：200 + available=false，前端据此停在待自检。"""
+    return {
+        "available": False,
+        "reason": reason,
+        "problem": public_problem(p, user),
+    }
 
 
 def public_problem(p, user=None, repository=None):
     repository = repository or store
     result = dict(p)
     result.pop("difficulty", None)
-    result["question_images"] = images_info(p["question_images"], repository)
+    result.pop("knowledge_source", None)
+    result.setdefault("question_text", "")
+    # Public pages are text-first; a missing legacy screenshot must not break
+    # the text question. Admin listing keeps strict=True to surface the issue.
+    result["knowledge_points"] = topics.resolve(
+        p.get("knowledge_points") or [], p.get("subject")
+    )
+    result["question_images"] = images_info(
+        p["question_images"], repository, strict=False
+    )
     state = progress(user, p["id"], repository)
     if state:
         state["outdated"] = state["problem_version"] != p["version"]
         state["can_publish"] = state["correct_version"] == p["version"]
-        state["images"] = images_info(state["image_ids"], repository)
+        state["images"] = images_info(state["image_ids"], repository, strict=False)
+        state["ai_grading"] = ai_grading(user, p["id"], state, repository)
     result["progress"] = state
     result["answer_unlocked"] = bool(
         state
@@ -188,7 +311,7 @@ def validate_images(ids, user, purpose):
 def filters_for(request):
     return {
         k: request.query_params[k]
-        for k in ("year", "type", "tag", "q")
+        for k in ("year", "type", "tag", "knowledge", "q")
         if request.query_params.get(k)
     }
 
@@ -222,13 +345,29 @@ def health():
     }
 
 
+def knowledge_summary(rows):
+    """Count tagged problems per knowledge point for the public filter."""
+    counts = {}
+    for row in rows:
+        for code in row.get("knowledge_points") or []:
+            if topics.knows(code):
+                counts[code] = counts.get(code, 0) + 1
+    return [
+        {**item, "count": counts.get(item["code"], 0)}
+        for item in topics.catalog()
+    ]
+
+
 @app.get("/api/v1/catalog")
 def catalog():
+    if hasattr(store, "catalog"):
+        return store.catalog()
     rows = filtered({})
     return {
         "total": len(rows),
         "years": sorted({p["year"] for p in rows}, reverse=True),
         "tags": sorted({t for p in rows for t in p["tags"]}),
+        "knowledge": knowledge_summary(rows),
         "counts": {
             t: sum(p["type"] == t for p in rows)
             for t in ("blank", "solution", "choice")
@@ -243,7 +382,7 @@ def register(body: AuthInput, response: Response):
     if config.MODE == "local":
         register_local(body.email, body.password, body.nickname.strip() or "同学")
         return {
-            "user": login_local(body.email, body.password, response),
+            "user": public_user(login_local(body.email, body.password, response)),
             "verification_required": False,
         }
     data = auth_request(
@@ -258,7 +397,7 @@ def register(body: AuthInput, response: Response):
     if data.get("access_token"):
         session_cookies(response, data["access_token"], data["refresh_token"])
         return {
-            "user": profile_for_remote(data["user"]),
+            "user": public_user(profile_for_remote(data["user"])),
             "verification_required": False,
         }
     return {"user": None, "verification_required": True}
@@ -267,14 +406,14 @@ def register(body: AuthInput, response: Response):
 @app.post("/api/v1/auth/login")
 def login(body: AuthInput, response: Response):
     if config.MODE == "local":
-        return {"user": login_local(body.email, body.password, response)}
+        return {"user": public_user(login_local(body.email, body.password, response))}
     data = auth_request(
         "POST",
         "token?grant_type=password",
         json={"email": body.email, "password": body.password},
     )
     session_cookies(response, data["access_token"], data["refresh_token"])
-    return {"user": profile_for_remote(data["user"])}
+    return {"user": public_user(profile_for_remote(data["user"]))}
 
 
 @app.post("/api/v1/auth/refresh")
@@ -286,7 +425,7 @@ def refresh(request: Request, response: Response):
         "POST", "token?grant_type=refresh_token", json={"refresh_token": token}
     )
     session_cookies(response, data["access_token"], data["refresh_token"])
-    return {"user": profile_for_remote(data["user"])}
+    return {"user": public_user(profile_for_remote(data["user"]))}
 
 
 @app.post("/api/v1/auth/logout")
@@ -336,7 +475,7 @@ def callback(body: dict, response: Response):
         raise HTTPException(400, "认证链接不完整。")
     user = auth_request("GET", "user", headers={"Authorization": "Bearer " + token})
     session_cookies(response, token, refresh)
-    return {"user": profile_for_remote(user)}
+    return {"user": public_user(profile_for_remote(user))}
 
 
 @app.patch("/api/v1/auth/password")
@@ -356,6 +495,40 @@ def change_password(body: dict, request: Request):
     return {"ok": True}
 
 
+def missing_mistake_table(exc):
+    if exc.response.status_code not in (400, 404):
+        return False
+    try:
+        return exc.response.json().get("code") in ("PGRST205", "42P01")
+    except (ValueError, AttributeError):
+        return False
+
+
+def mistake_rows(user, states=None):
+    try:
+        return store.list("user_mistakes", user_id=user["id"], active=True)
+    except httpx.HTTPStatusError as exc:
+        if not missing_mistake_table(exc):
+            raise
+    # Rolling deployment: keep reads available until the new migration is applied.
+    states = (
+        states
+        if states is not None
+        else store.list("user_problem_progress", user_id=user["id"])
+    )
+    rows = {
+        p["problem_id"]: {"problem_id": p["problem_id"], "updated_at": p["last_at"]}
+        for p in states
+        if p["ever_incorrect"]
+    }
+    for access in store.list("answer_access", user_id=user["id"]):
+        rows.setdefault(
+            access["problem_id"],
+            {"problem_id": access["problem_id"], "updated_at": access["created_at"]},
+        )
+    return list(rows.values())
+
+
 @app.get("/api/v1/me")
 def me(request: Request):
     user = current_user(request, False)
@@ -364,11 +537,11 @@ def me(request: Request):
     states = store.list("user_problem_progress", user_id=user["id"])
     days = store.list("daily_assignments", user_id=user["id"])
     return {
-        "user": user,
+        "user": public_user(user),
         "stats": {
             "practiced": len(states),
             "correct": sum(p["ever_correct"] for p in states),
-            "mistakes": sum(p["ever_incorrect"] for p in states),
+            "mistakes": len(mistake_rows(user, states)),
             "checkins": sum(bool(d["completed_at"]) for d in days),
         },
         "daily": next((d for d in days if d["local_date"] == today()), None),
@@ -383,28 +556,141 @@ def edit_profile(body: dict, request: Request):
         raise HTTPException(400, "昵称需要 1 至 30 个字符。")
     user["nickname"] = nickname
     store.put("profiles", user)
-    return user
+    return public_user(user)
+
+
+class AIKeyInput(BaseModel):
+    api_key: SecretStr
+    provider: Literal["openai", "deepseek"] | None = None
+    model: str = Field(default="", max_length=120)
+    vision_model: str = Field(default="", max_length=120)
+
+
+def ai_key_status(user):
+    data = user_ai.status(user["id"])
+    data["available"] = ai.enabled()
+    data["reason"] = data["reason"] or ai.reason()
+    data["mode"] = "personal" if data["configured"] else "public"
+    data["public_available"] = bool(config.AI_ALLOW_SERVER_KEY and config.AI_ENABLED)
+    data["public_model"] = config.AI_MODEL
+    return data
+
+
+def ai_key_table_missing(exc):
+    return exc.response.status_code in (400, 404)
+
+
+@app.get("/api/v1/me/ai-key")
+def read_ai_key(request: Request):
+    user = current_user(request)
+    try:
+        return ai_key_status(user)
+    except httpx.HTTPStatusError as exc:
+        if ai_key_table_missing(exc):
+            raise HTTPException(
+                503, "AI 密钥功能待管理员完成数据库更新。"
+            ) from exc
+        raise
+
+
+@app.put("/api/v1/me/ai-key")
+def save_ai_key(body: AIKeyInput, request: Request):
+    user = current_user(request)
+    from .rate_limit import allow
+
+    if not allow("ai-key:" + user["id"], 5, 60):
+        raise HTTPException(429, "保存密钥过于频繁，请稍后再试。")
+    try:
+        value = user_ai.normalize(body.api_key.get_secret_value())
+        settings = (
+            user_ai.normalize_settings(body.provider, body.model, body.vision_model)
+            if body.provider else None
+        )
+        user_ai.ensure_ready()  # 先确认服务端能加密，避免白跑一次校验请求
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except user_ai.KeyUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    try:
+        user_ai.verify(value, settings) if settings else user_ai.verify(value)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except user_ai.KeyUnavailable as exc:
+        raise HTTPException(502, str(exc)) from exc
+    try:
+        user_ai.save(user["id"], value, settings)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except user_ai.KeyUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
+        if ai_key_table_missing(exc):
+            raise HTTPException(
+                503, "AI 密钥功能待管理员完成数据库更新。"
+            ) from exc
+        raise
+    ai.clear_user()
+    ai.bind_user(user["id"])
+    return ai_key_status(user)
+
+
+@app.delete("/api/v1/me/ai-key")
+def delete_ai_key(request: Request):
+    user = current_user(request)
+    from .rate_limit import allow
+
+    if not allow("ai-key:" + user["id"], 5, 60):
+        raise HTTPException(429, "操作过于频繁，请稍后再试。")
+    try:
+        user_ai.remove(user["id"])
+    except httpx.HTTPStatusError as exc:
+        if ai_key_table_missing(exc):
+            raise HTTPException(
+                503, "AI 密钥功能待管理员完成数据库更新。"
+            ) from exc
+        raise
+    ai.clear_user()
+    ai.bind_user(user["id"])
+    return ai_key_status(user)
 
 
 @app.get("/api/v1/problems")
-def problems(request: Request, page: int = 1, page_size: int = 12):
+def problems(
+    request: Request,
+    page: int = 1,
+    page_size: int | None = None,
+    page_size_alias: int | None = Query(None, alias="pageSize"),
+):
+    if page_size is None:
+        page_size = 12 if page_size_alias is None else page_size_alias
+    elif page_size_alias is not None and page_size_alias != page_size:
+        raise HTTPException(400, "page_size 和 pageSize 必须一致。")
     if page < 1 or not 1 <= page_size <= 100:
         raise HTTPException(400, "分页参数无效。")
     user = current_user(request, False)
     with read_store(store) as reader:
-        rows = filtered(filters_for(request), reader)
+        if hasattr(store, "problem_page"):
+            result = store.problem_page(filters_for(request), page, page_size)
+            total, rows = result["total"], result["rows"]
+        else:
+            all_rows = filtered(filters_for(request), reader)
+            total = len(all_rows)
+            rows = all_rows[(page - 1) * page_size : page * page_size]
+        if hasattr(reader, "prepare_problems"):
+            reader.prepare_problems(rows, user)
         return {
-            "total": len(rows),
-            "items": [
-                public_problem(p, user, reader)
-                for p in rows[(page - 1) * page_size : page * page_size]
-            ],
+            "total": total,
+            "items": [public_problem(p, user, reader) for p in rows],
         }
 
 
 @app.get("/api/v1/problems/{pid}")
 def get_problem(pid: str, request: Request):
-    return public_problem(problem_or_404(pid), current_user(request, False))
+    p, user = problem_or_404(pid), current_user(request, False)
+    with read_store(store) as reader:
+        if hasattr(reader, "prepare_problems"):
+            reader.prepare_problems([p], user)
+        return public_problem(p, user, reader)
 
 
 def can_read_answer(user, pid):
@@ -426,7 +712,14 @@ def answer(pid: str, request: Request):
     a = store.get("problem_answers", problem_id=pid)
     if not a:
         raise HTTPException(404, "参考答案尚未整理。")
-    return {**a, "images": images_info(a["images"])}
+    with read_store(store) as reader:
+        if hasattr(reader, "prime"):
+            reader.prime("media_assets", a["images"])
+        return {
+            **a,
+            "text": a.get("text", ""),
+            "images": images_info(a["images"], reader, strict=False),
+        }
 
 
 class GiveUpInput(BaseModel):
@@ -456,9 +749,14 @@ def give_up(pid: str, body: GiveUpInput, request: Request):
 def random_problem(
     request: Request, exclude: str | None = None, resume: str | None = None
 ):
-    return public_problem(
-        choose(filters_for(request), exclude, resume), current_user(request, False)
+    p, user = (
+        choose(filters_for(request), exclude, resume),
+        current_user(request, False),
     )
+    with read_store(store) as reader:
+        if hasattr(reader, "prepare_problems"):
+            reader.prepare_problems([p], user)
+        return public_problem(p, user, reader)
 
 
 @app.get("/api/v1/practice/daily")
@@ -471,15 +769,28 @@ def daily_status(request: Request):
     }
 
 
+class DailyFilters(BaseModel):
+    year: str | StrictInt | list[str | StrictInt] | None = None
+    type: str | list[str] | None = None
+    tag: str | None = None
+    knowledge: str | None = None
+    q: str | None = None
+
+    @field_validator("year")
+    @classmethod
+    def normalize_year(cls, value):
+        return str(value) if isinstance(value, int) else value
+
+
 @app.post("/api/v1/practice/daily")
-def daily(request: Request, body: dict):
+def daily(request: Request, body: DailyFilters):
     user = current_user(request)
-    assignment = assign_daily(
-        user,
-        {k: v for k, v in body.items() if k in ("year", "type", "tag", "q")},
-    )
+    assignment = assign_daily(user, body.model_dump(exclude_none=True))
     p = problem_or_404(assignment["problem_id"])
-    return {"assignment": assignment, "problem": public_problem(p, user)}
+    with read_store(store) as reader:
+        if hasattr(reader, "prepare_problems"):
+            reader.prepare_problems([p], user)
+        return {"assignment": assignment, "problem": public_problem(p, user, reader)}
 
 
 @app.put("/api/v1/me/problems/{pid}/submission")
@@ -519,15 +830,79 @@ def assess(pid: str, body: Assessment, request: Request):
     return public_problem(p, user)
 
 
+@app.post("/api/v1/me/problems/{pid}/grade")
+def grade(pid: str, body: GradingInput, request: Request):
+    user = current_user(request)
+    p = problem_or_404(pid)
+    if body.problem_version != p["version"]:
+        raise HTTPException(409, "题目已修改，请刷新后重试。")
+    if p["grading_mode"] == "choice":
+        raise HTTPException(400, "选择题已自动判分。")
+    from .rate_limit import allow
+
+    if not allow("grade:" + user["id"], 20, 60):
+        raise HTTPException(429, "判分请求过于频繁，请稍后再试。")
+    state = progress(user, pid)
+    if not state:
+        raise HTTPException(403, "请先提交作答。")
+    if state["result"] != "pending":
+        raise HTTPException(409, "本次作答已判分或已自检，请刷新后重试。")
+    if state["revision"] != body.revision:
+        raise HTTPException(409, "作答已更新，请刷新后重新核对。")
+    a = store.get("problem_answers", problem_id=pid)
+    if not a or not (a.get("text") or "").strip():
+        return grading_fallback(p, user, "题目缺少文字详解，请自检")
+    submitted = (state.get("text") or "").strip()
+    transcript = ""
+    if not submitted and state.get("image_ids"):
+        # 纯图片作答：先用视觉模型转写为文字，再走既有判分引擎。
+        try:
+            transcribed = vision.transcribe(user, p, state, store)
+        except vision.VisionUnavailable as exc:
+            logging.getLogger("mathonline").warning(
+                "Image transcription unavailable: %s", type(exc).__name__
+            )
+            return grading_fallback(p, user, str(exc) or "图片作答转写暂不可用，请自检")
+        submitted = transcribed["text"]
+        transcript = transcribed["text"]
+    if not submitted:
+        return grading_fallback(p, user, "没有可判分的作答文字，请自检")
+    try:
+        graded = grading.judge(p, a, submitted)
+    except ValueError as exc:
+        raise HTTPException(400, "该题不支持 AI 判分。") from exc
+    if graded is None:
+        return grading_fallback(
+            p, user, grading.failure_reason() or ai.reason() or "AI 判分暂不可用，请自检"
+        )
+    try:
+        apply_progress(
+            user, p, "", [], graded["result"], body.revision, result_source="ai",
+            grading_snapshot={**graded, "transcript": transcript},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.getLogger("mathonline").error(
+            "AI grading snapshot failed: %s", type(exc).__name__
+        )
+        raise HTTPException(
+            503, "AI 判分未保存，请确认数据库已更新后重试或自检。"
+        ) from exc
+    return {"available": True, "reason": "", "problem": public_problem(p, user)}
+
+
 @app.get("/api/v1/me/history")
 def history(request: Request, scope: str = "all", page: int = 1):
     user = current_user(request)
-    states = store.list("user_problem_progress", user_id=user["id"])
     if scope == "mistakes":
-        states = [p for p in states if p["ever_incorrect"]]
-    if scope == "recent_mistakes":
-        states = [p for p in states if p["result"] == "incorrect"]
-    states.sort(key=lambda p: p["last_at"], reverse=True)
+        states = mistake_rows(user)
+        states.sort(key=lambda p: p["updated_at"], reverse=True)
+    else:
+        states = store.list("user_problem_progress", user_id=user["id"])
+        if scope == "recent_mistakes":
+            states = [p for p in states if p["result"] == "incorrect"]
+        states.sort(key=lambda p: p["last_at"], reverse=True)
     rows = [store.get("problems", id=p["problem_id"]) for p in states]
     rows = [p for p in rows if p and visible(p)]
     return {
@@ -536,6 +911,406 @@ def history(request: Request, scope: str = "all", page: int = 1):
             public_problem(p, user) for p in rows[max(0, page - 1) * 12 : page * 12]
         ],
     }
+
+
+@app.delete("/api/v1/me/mistakes/{pid}")
+def master_mistake(pid: str, request: Request):
+    user = current_user(request)
+    # Update only membership; do not manufacture a correct submission or remove history.
+    try:
+        existing = store.get("user_mistakes", user_id=user["id"], problem_id=pid)
+    except httpx.HTTPStatusError as exc:
+        if missing_mistake_table(exc):
+            raise HTTPException(
+                503, "错题移出功能待管理员完成数据库更新，请稍后重试。"
+            ) from exc
+        raise
+    if existing:
+        store.put(
+            "user_mistakes",
+            {
+                "id": user["id"] + ":" + pid,
+                "user_id": user["id"],
+                "problem_id": pid,
+                "active": False,
+                "updated_at": now(),
+            },
+        )
+    return {"ok": True}
+
+
+def analysis_stats(user):
+    states = store.list("user_problem_progress", user_id=user["id"])
+    mistakes = mistake_rows(user, states)
+    try:
+        papers = store.list("mock_papers", user_id=user["id"])
+    except httpx.HTTPStatusError as exc:
+        if not missing_mistake_table(exc):
+            raise
+        papers = []
+    try:
+        variant_rows = store.list("practice_variants", user_id=user["id"])
+    except httpx.HTTPStatusError as exc:
+        if not missing_mistake_table(exc):
+            raise
+        variant_rows = []
+    return analysis.build(
+        user,
+        store,
+        [row["problem_id"] for row in mistakes],
+        states=states,
+        mock_papers=papers,
+        variants=variant_rows,
+    )
+
+
+def analysis_cache(user):
+    try:
+        return store.get("learning_analyses", id=user["id"])
+    except httpx.HTTPStatusError as exc:
+        if missing_mistake_table(exc):
+            return None
+        raise
+
+
+def cached_report(row, stats):
+    if not row or row.get("fingerprint") != stats["fingerprint"]:
+        return None
+    if row.get("model") != ai.model_name():
+        return None
+    report = row.get("report")
+    if not isinstance(report, dict) or not report:
+        return None
+    return {
+        **report,
+        "model": row.get("model") or "",
+        "created_at": row.get("created_at") or "",
+    }
+
+
+@app.get("/api/v1/me/analysis")
+def my_analysis(request: Request):
+    user = current_user(request)
+    stats = analysis_stats(user)
+    report = cached_report(analysis_cache(user), stats)
+    return {
+        "stats": stats,
+        "report": report,
+        "available": ai.enabled(),
+        "reason": ai.reason(),
+    }
+
+
+@app.post("/api/v1/me/analysis")
+def generate_my_analysis(request: Request, refresh: bool = False):
+    user = current_user(request)
+    stats = analysis_stats(user)
+    cached = cached_report(analysis_cache(user), stats)
+    if cached and not refresh:
+        return {"stats": stats, "report": cached, "available": True, "reason": ""}
+    if not ai.enabled():
+        raise HTTPException(503, ai.reason() or "AI 学情分析未配置，请联系管理员。")
+    from .rate_limit import allow
+
+    if not allow("analysis:" + user["id"], 6, 60):
+        raise HTTPException(429, "分析请求过于频繁，请稍后再试。")
+    try:
+        report = analysis.generate_report(stats)
+    except ai.AIUnavailable as exc:
+        logging.getLogger("mathonline").warning(
+            "AI analysis unavailable: %s", type(exc).__name__
+        )
+        raise HTTPException(
+            503, ai.reason() or str(exc) or "AI 分析暂不可用，请稍后再试。"
+        ) from exc
+    created = now()
+    store.put(
+        "learning_analyses",
+        {
+            "id": user["id"],
+            "fingerprint": stats["fingerprint"],
+            "stats": stats,
+            "report": report,
+            "model": ai.model_name(),
+            "created_at": created,
+        },
+    )
+    return {
+        "stats": stats,
+        "report": {**report, "model": ai.model_name(), "created_at": created},
+        "available": True,
+        "reason": "",
+    }
+
+
+class MockPaperInput(BaseModel):
+    subject: Literal["微积分上", "微积分下", "线性代数", "概率论"]
+    difficulty: Literal["standard", "easier", "harder"] = "standard"
+
+
+class MockAnswer(BaseModel):
+    item_id: str = Field(min_length=1, max_length=80)
+    text: str = Field(default="", max_length=8000)
+    options: list[str] = Field(default_factory=list, max_length=8)
+    image_ids: list[str] = Field(default_factory=list, max_length=vision.MAX_IMAGES)
+
+
+class MockSubmission(BaseModel):
+    answers: list[MockAnswer] = Field(default_factory=list, max_length=40)
+
+
+class MockItemReview(BaseModel):
+    result: Literal["correct", "incorrect"]
+
+
+def mock_table_error(exc):
+    return missing_mistake_table(exc)
+
+
+def mock_paper_or_404(pid, user):
+    try:
+        paper = store.get("mock_papers", id=pid)
+    except httpx.HTTPStatusError as exc:
+        if mock_table_error(exc):
+            raise HTTPException(
+                503, "模拟卷功能待管理员完成数据库更新，请稍后重试。"
+            ) from exc
+        raise
+    if not paper or paper["user_id"] != user["id"]:
+        raise HTTPException(404, "模拟卷不存在。")
+    return paper
+
+
+def mock_summary(paper):
+    return {
+        "id": paper["id"],
+        "subject": paper["subject"],
+        "title": paper["title"],
+        "status": paper["status"],
+        "score": paper.get("score", 0),
+        "max_score": paper.get("max_score", 0),
+        "duration_minutes": paper.get("duration_minutes"),
+        "ai_items": sum(1 for item in paper["items"] if item.get("origin") == "ai"),
+        "created_at": paper.get("created_at"),
+        "submitted_at": paper.get("submitted_at"),
+    }
+
+
+def mock_payload(paper):
+    payload = mockexam.paper_payload(paper)
+    if paper["status"] == "submitted":
+        for item in payload["items"]:
+            item["my_images"] = images_info(item.pop("my_image_ids"), strict=False)
+    return payload
+
+
+@app.get("/api/v1/mock/subjects")
+def mock_subjects(request: Request):
+    user = current_user(request, False)
+    return {
+        "subjects": mockexam.subjects_overview(store.list("problems")),
+        "ai": ai.model_ready(),
+        "ai_key": bool(user and ai.enabled()),
+    }
+
+
+@app.get("/api/v1/mock/papers")
+def my_mock_papers(request: Request):
+    user = current_user(request)
+    try:
+        rows = store.list("mock_papers", user_id=user["id"])
+    except httpx.HTTPStatusError as exc:
+        if mock_table_error(exc):
+            raise HTTPException(
+                503, "模拟卷功能待管理员完成数据库更新，请稍后重试。"
+            ) from exc
+        raise
+    rows.sort(key=lambda paper: paper.get("created_at") or "", reverse=True)
+    return {"total": len(rows), "items": [mock_summary(paper) for paper in rows]}
+
+
+@app.post("/api/v1/mock/papers")
+def create_mock_paper(body: MockPaperInput, request: Request):
+    user = current_user(request)
+    from .rate_limit import allow
+
+    if not allow("mock:" + user["id"], 3, 120):
+        raise HTTPException(429, "组卷请求过于频繁，请稍后再试。")
+    problems = store.list("problems")
+    answers = {a["problem_id"]: a for a in store.list("problem_answers")}
+    seen = {
+        row["problem_id"]
+        for row in store.list("user_problem_progress", user_id=user["id"])
+    }
+    try:
+        paper = mockexam.create_paper(
+            user, body.subject, body.difficulty, problems, answers, seen, store
+        )
+    except mockexam.MockUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    store.put("mock_papers", paper)
+    return mockexam.paper_payload(paper)
+
+
+@app.get("/api/v1/mock/papers/{pid}")
+def get_mock_paper(pid: str, request: Request):
+    user = current_user(request)
+    return mock_payload(mock_paper_or_404(pid, user))
+
+
+@app.put("/api/v1/mock/papers/{pid}/submission")
+def submit_mock_paper(pid: str, body: MockSubmission, request: Request):
+    user = current_user(request)
+    paper = mock_paper_or_404(pid, user)
+    if paper["status"] != "ready":
+        raise HTTPException(409, "该模拟卷已交卷，不能重复提交。")
+    from .rate_limit import allow
+
+    if not allow("mock-submit:" + user["id"], 6, 60):
+        raise HTTPException(429, "交卷过于频繁，请稍后再试。")
+    items = {item["id"]: item for item in paper["items"]}
+    submitted = {answer.item_id: answer for answer in body.answers}
+    if len(submitted) != len(body.answers):
+        raise HTTPException(400, "同一道题只能提交一份作答。")
+    answers = {}
+    for item_id, answer in submitted.items():
+        item = items.get(item_id)
+        if item is None:
+            raise HTTPException(400, "作答题目不属于本模拟卷。")
+        kind = item["type"]
+        if answer.image_ids:
+            if kind != "solution":
+                raise HTTPException(400, "只有解答题可以上传作答图片。")
+            validate_images(answer.image_ids, user, "submission")
+        if kind == "choice":
+            options = set(answer.options)
+            if not options:
+                continue
+            if not options.issubset(item["choice_options"]) or (
+                not item.get("multiple") and len(options) != 1
+            ):
+                raise HTTPException(400, "请选择有效选项。")
+        elif not (answer.text.strip() or answer.image_ids):
+            continue
+        answers[item_id] = answer.model_dump(exclude={"item_id"})
+    if not answers:
+        raise HTTPException(400, "请至少作答一题后再交卷。")
+    mockexam.grade_answers(paper, answers, user, store)
+    store.put("mock_papers", paper)
+    return mock_payload(paper)
+
+
+@app.patch("/api/v1/mock/papers/{pid}/items/{item_id}")
+def review_mock_item(pid: str, item_id: str, body: MockItemReview, request: Request):
+    user = current_user(request)
+    paper = mock_paper_or_404(pid, user)
+    if paper["status"] != "submitted":
+        raise HTTPException(409, "请先交卷，再自评。")
+    item = next((row for row in paper["items"] if row["id"] == item_id), None)
+    if not item:
+        raise HTTPException(404, "题目不存在。")
+    if item.get("result") != "pending":
+        raise HTTPException(409, "该题已有结论。")
+    item["result"] = body.result
+    item["score"] = item["points"] if body.result == "correct" else 0
+    item["feedback"] = "已自评"
+    paper["score"] = sum(row["score"] for row in paper["items"])
+    paper["knowledge_summary"] = mockexam.knowledge_summary(paper)
+    paper["updated_at"] = now()
+    store.put("mock_papers", paper)
+    return mock_payload(paper)
+
+
+@app.delete("/api/v1/mock/papers/{pid}")
+def delete_mock_paper(pid: str, request: Request):
+    user = current_user(request)
+    mock_paper_or_404(pid, user)
+    store.delete("mock_papers", id=pid)
+    return {"ok": True}
+
+
+class VariantReview(BaseModel):
+    result: Literal["correct", "incorrect"]
+
+
+def variant_or_404(vid, user):
+    try:
+        row = store.get("practice_variants", id=vid)
+    except httpx.HTTPStatusError as exc:
+        if mock_table_error(exc):
+            raise HTTPException(
+                503, "变式练习功能待管理员完成数据库更新，请稍后重试。"
+            ) from exc
+        raise
+    if not row or row["user_id"] != user["id"]:
+        raise HTTPException(404, "变式题不存在。")
+    return row
+
+
+@app.post("/api/v1/me/problems/{pid}/variants")
+def create_practice_variant(pid: str, request: Request):
+    user = current_user(request)
+    problem = problem_or_404(pid)
+    answer = store.get("problem_answers", problem_id=pid)
+    if not answer or not (answer.get("text") or "").strip():
+        raise HTTPException(400, "该题缺少文字答案，暂不能生成变式题。")
+    from .rate_limit import allow
+
+    if not allow("variant:" + user["id"], 6, 60):
+        raise HTTPException(429, "变式题生成过于频繁，请稍后再试。")
+    try:
+        row = variants.create_variant(user, problem, answer, store)
+    except ai.AIUnavailable as exc:
+        raise HTTPException(
+            503, ai.reason() or str(exc) or "AI 变式练习未配置，请联系管理员。"
+        ) from exc
+    except question_gen.GenerationError as exc:
+        raise HTTPException(
+            503,
+            "这道题暂时无法生成可靠的变式，请换一道题或稍后再试。",
+        ) from exc
+    return variants.variant_payload(row)
+
+
+@app.get("/api/v1/me/variants")
+def my_variants(
+    request: Request,
+    problem_id: str = "",
+    limit: int = Query(default=20, ge=1, le=50),
+):
+    user = current_user(request)
+    where = {"user_id": user["id"]}
+    if problem_id:
+        where["problem_id"] = problem_id
+    try:
+        rows = store.list("practice_variants", **where)
+    except httpx.HTTPStatusError as exc:
+        if mock_table_error(exc):
+            raise HTTPException(
+                503, "变式练习功能待管理员完成数据库更新，请稍后重试。"
+            ) from exc
+        raise
+    rows.sort(key=lambda row: row.get("created_at") or "", reverse=True)
+    return {"items": [variants.variant_payload(row) for row in rows[:limit]]}
+
+
+@app.get("/api/v1/me/variants/{vid}/answer")
+def variant_answer(vid: str, request: Request):
+    user = current_user(request)
+    return variants.variant_payload(variant_or_404(vid, user), include_answer=True)
+
+
+@app.patch("/api/v1/me/variants/{vid}")
+def review_variant(vid: str, body: VariantReview, request: Request):
+    user = current_user(request)
+    row = variant_or_404(vid, user)
+    if row.get("result"):
+        raise HTTPException(409, "这道变式题已自评。")
+    variants.mark_result(row, body.result)
+    store.put("practice_variants", row)
+    return variants.variant_payload(row, include_answer=True)
 
 
 @app.get("/api/v1/me/likes")
@@ -566,7 +1341,11 @@ def my_solutions(request: Request):
 
 def decorate_content(s, user=None):
     author = store.get("profiles", id=s["user_id"])
-    r = {**s, "author": author["nickname"] if author else "同学"}
+    r = {
+        **s,
+        "author": author["nickname"] if author else "同学",
+        "author_avatar_url": avatar_url(author),
+    }
     if "image_ids" in s:
         r["images"] = images_info(s["image_ids"])
     r["likes"] = len(store.list("likes", kind="solution", target_id=s["id"]))
@@ -574,6 +1353,39 @@ def decorate_content(s, user=None):
         user and store.get("likes", id=user["id"] + ":solution:" + s["id"])
     )
     return r
+
+
+@app.get("/api/v1/forum")
+def forum(page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=50)):
+    result = store.forum_page(page, page_size)
+    with read_store(store) as reader:
+        if hasattr(reader, "prime"):
+            reader.prime(
+                "media_assets",
+                [aid for row in result["rows"] for aid in row["image_ids"]],
+            )
+        items = [
+            {
+                "id": row["id"],
+                "author": (row["author"] or {}).get("nickname", "同学"),
+                "author_avatar_url": avatar_url(row["author"]),
+                "body": row["body"],
+                "images": images_info(row["image_ids"], reader),
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "problem": {
+                    key: row["problem"][key]
+                    for key in ("id", "title", "type", "year", "tags")
+                },
+            }
+            for row in result["rows"]
+        ]
+    return {
+        "items": items,
+        "total": result["total"],
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 @app.get("/api/v1/problems/{pid}/solutions")
@@ -727,6 +1539,31 @@ def read_notification(nid: str, request: Request):
     return n
 
 
+def save_storage_object(path: str, raw: bytes):
+    if config.MODE == "local":
+        destination = config.ROOT / "data" / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(raw)
+    else:
+        store.request(
+            "POST",
+            f"/storage/v1/object/{config.BUCKET}/{path}",
+            headers={"Content-Type": "image/webp"},
+            content=raw,
+        )
+
+
+def remove_storage_object(path: str):
+    if config.MODE == "local":
+        (config.ROOT / "data" / path).unlink(missing_ok=True)
+    else:
+        store.request(
+            "DELETE",
+            f"/storage/v1/object/{config.BUCKET}",
+            json={"prefixes": [path]},
+        )
+
+
 @app.post("/api/v1/uploads")
 async def upload(
     request: Request, file: UploadFile = File(...), purpose: str = Form("submission")
@@ -736,7 +1573,13 @@ async def upload(
         raise HTTPException(400, "图片用途无效。")
     if purpose in ("question", "answer"):
         require_admin(request)
-    if len(store.list("media_assets", owner_id=user["id"])) >= 200:
+    if (
+        sum(
+            asset["purpose"] != "avatar"
+            for asset in store.list("media_assets", owner_id=user["id"])
+        )
+        >= 200
+    ):
         raise HTTPException(400, "已达到试用上传配额，请联系管理员清理未使用图片。")
     raw = await file.read(5 * 1024 * 1024 + 1)
     if len(raw) > 5 * 1024 * 1024:
@@ -759,17 +1602,7 @@ async def upload(
         )
     aid = str(uuid4())
     path = "uploads/" + user["id"] + "/" + aid + ".webp"
-    if config.MODE == "local":
-        destination = config.ROOT / "data" / path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(raw)
-    else:
-        store.request(
-            "POST",
-            f"/storage/v1/object/{config.BUCKET}/{path}",
-            headers={"Content-Type": "image/webp"},
-            content=raw,
-        )
+    save_storage_object(path, raw)
     store.put(
         "media_assets",
         {
@@ -788,35 +1621,99 @@ async def upload(
     return asset_info(aid)
 
 
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+AVATAR_SIZE = 256
+
+
+def avatar_bytes(raw: bytes) -> bytes:
+    with Image.open(io.BytesIO(raw)) as image:
+        if image.format not in ("JPEG", "PNG", "WEBP"):
+            raise ValueError()
+        image = ImageOps.exif_transpose(image)
+        image.load()
+        if image.width * image.height > 25_000_000:
+            raise ValueError()
+        side = min(image.size)
+        left = (image.width - side) // 2
+        top = (image.height - side) // 2
+        image = image.crop((left, top, left + side, top + side)).convert("RGB")
+        image = image.resize((AVATAR_SIZE, AVATAR_SIZE), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        image.save(out, format="WEBP", quality=88)
+        return out.getvalue()
+
+
+@app.post("/api/v1/me/avatar")
+async def upload_avatar(request: Request, file: UploadFile = File(...)):
+    user = current_user(request)
+    raw = await file.read(AVATAR_MAX_BYTES + 1)
+    if len(raw) > AVATAR_MAX_BYTES:
+        raise HTTPException(400, "头像图片不得超过 2 MB。")
+    try:
+        raw = avatar_bytes(raw)
+    except (UnidentifiedImageError, ValueError, OSError, Image.DecompressionBombError):
+        raise HTTPException(400, "请选择有效的 JPEG、PNG 或 WebP 头像图片。")
+    aid = str(uuid4())
+    path = f"uploads/{user['id']}/avatar-{aid}.webp"
+    save_storage_object(path, raw)
+    old = user.get("avatar_asset_id")
+    store.put(
+        "media_assets",
+        {
+            "id": aid,
+            "owner_id": user["id"],
+            "purpose": "avatar",
+            "path": path,
+            "content_type": "image/webp",
+            "width": AVATAR_SIZE,
+            "height": AVATAR_SIZE,
+            "problem_id": None,
+            "source_path": "",
+            "created_at": now(),
+        },
+    )
+    user["avatar_asset_id"] = aid
+    store.put("profiles", user)
+    if old and old != aid:
+        try:
+            old_asset = store.get("media_assets", id=old)
+            if old_asset and old_asset["purpose"] == "avatar":
+                remove_storage_object(old_asset["path"])
+                store.delete("media_assets", id=old)
+        except Exception:
+            logging.getLogger("mathonline").warning(
+                "旧头像清理失败：%s", old, exc_info=True
+            )
+    return {"user": public_user(user)}
+
+
 @app.get("/api/v1/media/{aid}")
 def media(aid: str, request: Request):
     a = store.get("media_assets", id=aid)
     user = current_user(request, False)
     if not a:
         raise HTTPException(404, "图片不存在。")
-    allowed = bool(user and a["owner_id"] == user["id"] and a["purpose"] != "answer")
+    allowed = bool(
+        user
+        and a["owner_id"] == user["id"]
+        and a["purpose"] not in ("question", "answer")
+    )
     if a["purpose"] in ("question", "answer"):
-        candidates = (
-            store.list("problems")
-            if a["purpose"] == "question"
-            else store.list("problem_answers")
-        )
-        for row in candidates:
-            if aid in row.get("question_images", row.get("images", [])):
-                p = (
-                    row
-                    if "question_images" in row
-                    else store.get("problems", id=row["problem_id"])
-                )
-                if (
-                    p
-                    and visible(p)
-                    and (a["purpose"] == "question" or can_read_answer(user, p["id"]))
-                ):
-                    allowed = True
-                    break
+        # Original screenshots stay in the database/storage for maintenance,
+        # but are not public web content. Only administrators may open them.
+        # Figures embedded in the text version are still part of the text and
+        # follow the normal problem visibility / answer-unlock rules.
         if user and user["role"] == "admin":
             allowed = True
+        elif str(a.get("source_path") or "").startswith(
+            "devided-math-text/"
+        ) and a.get("problem_id"):
+            inline_problem = store.get("problems", id=a["problem_id"])
+            if inline_problem and visible(inline_problem) and (
+                a["purpose"] == "question"
+                or can_read_answer(user, inline_problem["id"])
+            ):
+                allowed = True
     elif a["purpose"] == "solution":
         allowed = allowed or bool(user and user["role"] in ("admin", "moderator"))
         for s in store.list("solutions", status="approved"):
@@ -825,6 +1722,8 @@ def media(aid: str, request: Request):
             ):
                 allowed = True
                 break
+    elif a["purpose"] == "avatar":
+        allowed = True
     if not allowed:
         raise HTTPException(403, "图片仅对本人或符合可见性规则的内容开放。")
     if config.MODE == "supabase":
@@ -844,20 +1743,47 @@ def media(aid: str, request: Request):
     return FileResponse(
         path,
         media_type=a["content_type"],
-        headers={"Cache-Control": "private, no-store"},
+        headers={
+            "Cache-Control": "public, max-age=3600"
+            if a["purpose"] == "avatar"
+            else "private, no-store"
+        },
     )
 
 
 @app.get("/api/v1/admin/problems")
-def admin_problems(request: Request):
+def admin_problems(
+    request: Request,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=30, ge=1, le=60),
+    q: str = "",
+    pid: str = "",
+    status: Literal["", "draft", "published", "archived"] = "",
+):
     require_admin(request)
     with read_store(store) as reader:
         result = []
-        for p in reader.list("problems"):
+        rows = reader.list("problems")
+        if pid:
+            rows = [p for p in rows if p["id"] == pid]
+        if status:
+            rows = [p for p in rows if p["status"] == status]
+        if q:
+            rows = [p for p in rows if q.lower() in (p["title"] + p["id"]).lower()]
+        rows = sorted(rows, key=lambda p: (-p["year"], p["id"]))
+        total = len(rows)
+        if page is not None:
+            rows = rows[(page - 1) * page_size : page * page_size]
+        if hasattr(reader, "prepare_problems"):
+            reader.prepare_problems(rows, admin=True)
+        for p in rows:
             answer = reader.get("problem_answers", problem_id=p["id"])
+            codes = p.get("knowledge_points") or []
             result.append(
                 {
-                    **p,
+                    **{k: v for k, v in p.items() if k != "knowledge_points"},
+                    "knowledge_points": topics.resolve(codes, p.get("subject")),
+                    "knowledge_codes": codes,
                     "question_images": images_info(p["question_images"], reader),
                     "answer": {
                         **answer,
@@ -866,18 +1792,27 @@ def admin_problems(request: Request):
                     "source": reader.get("problem_sources", id=p["source_id"]),
                 }
             )
-        return result
+        return {"items": result, "total": total} if page is not None else result
 
 
 @app.post("/api/v1/admin/problems")
 def create_problem(body: dict, request: Request):
     require_admin(request)
     source = body.get("source", {})
-    raw = {k: v for k, v in body.items() if k != "source"}
+    knowledge_raw = body.get("knowledge_points")
+    raw = {
+        k: v
+        for k, v in body.items()
+        if k not in ("source", "knowledge_points", "knowledge_source")
+    }
     try:
         p = ProblemRecord.model_validate(raw).model_dump()
     except ValidationError:
         raise HTTPException(400, "请填写有效的稳定 ID、来源和题目信息。")
+    if isinstance(knowledge_raw, list) and topics.invalid_codes(
+        knowledge_raw, p["subject"]
+    ):
+        raise HTTPException(400, "知识点标签无效或与该学科不符。")
     if store.get("problems", id=p["id"]):
         raise HTTPException(409, "稳定 ID 已存在，请编辑原题或使用新的 ID。")
     for role, ids in [
@@ -921,6 +1856,19 @@ def create_problem(body: dict, request: Request):
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if isinstance(knowledge_raw, list) and knowledge_raw:
+        store.apply_knowledge(
+            [
+                {
+                    "id": p["id"],
+                    "knowledge_points": topics.normalize_codes(
+                        knowledge_raw, p["subject"]
+                    ),
+                    "difficulty": None,
+                    "knowledge_source": "manual",
+                }
+            ]
+        )
     return result
 
 
@@ -944,11 +1892,12 @@ def edit_problem(pid: str, body: dict, request: Request):
         "choice_options",
         "multiple",
         "question_images",
+        "question_text",
     }
     for k in allowed:
         if k in body:
             p[k] = body[k]
-    for k in ("images", "provenance", "correct_options"):
+    for k in ("images", "text", "provenance", "correct_options"):
         if k in body.get("answer", {}):
             a[k] = body["answer"][k]
     if p["type"] not in ("blank", "solution", "choice") or p["status"] not in (
@@ -963,13 +1912,21 @@ def edit_problem(pid: str, body: dict, request: Request):
         or len(p["title"]) > 200
     ):
         raise HTTPException(400, "标题需要 1 至 200 个字符。")
-    p["difficulty"] = None
     if not isinstance(p["tags"], list) or any(
         not isinstance(t, str) or len(t) > 60 for t in p["tags"]
     ):
         raise HTTPException(400, "标签格式无效。")
+    # A content edit must not silently drop the knowledge tags or the internal
+    # difficulty used by weak-point analysis and mock-exam assembly.
+    p["difficulty"] = topics.clamp_difficulty(p.get("difficulty")) or None
     if not p["question_images"]:
         raise HTTPException(400, "至少保留一张题干图片。")
+    for label, value in (
+        ("题面文字", p.get("question_text", "")),
+        ("答案文字", a.get("text", "")),
+    ):
+        if not isinstance(value, str) or len(value) > 50000:
+            raise HTTPException(400, f"{label}格式无效，最多 50000 个字符。")
     for role, ids in [("question", p["question_images"]), ("answer", a["images"])]:
         if not isinstance(ids, list) or len(ids) > 20 or len(set(ids)) != len(ids):
             raise HTTPException(400, "图片列表无效。")
@@ -986,8 +1943,13 @@ def edit_problem(pid: str, body: dict, request: Request):
     ):
         raise HTTPException(400, "请配置有效选择题选项和答案。")
     try:
+        # The row also carries knowledge/difficulty metadata that is not part of
+        # the import model; validate only the fields the model owns.
         ProblemRecord.model_validate(
-            {**p, "answer": {k: v for k, v in a.items() if k != "problem_id"}}
+            {
+                **{k: p[k] for k in ProblemRecord.model_fields if k in p},
+                "answer": {k: v for k, v in a.items() if k != "problem_id"},
+            }
         )
     except ValidationError:
         raise HTTPException(400, "题目元数据格式无效，请检查年份、标签与选项配置。")
@@ -1020,6 +1982,56 @@ def edit_problem(pid: str, body: dict, request: Request):
         },
     )
     return {"ok": True, "version": p["version"]}
+
+
+class KnowledgeInput(BaseModel):
+    knowledge_points: list[str] = Field(default_factory=list, max_length=4)
+    difficulty: int | None = Field(default=None, ge=1, le=5)
+
+
+@app.put("/api/v1/admin/problems/{pid}/knowledge")
+def edit_knowledge(pid: str, body: KnowledgeInput, request: Request):
+    """人工校正知识点与内部难度，不修改题面、答案与题目版本。"""
+    user = require_admin(request)
+    p = problem_or_404(pid, True)
+    bad = topics.invalid_codes(body.knowledge_points, p["subject"])
+    if bad:
+        raise HTTPException(
+            400, "知识点标签无效或与该学科不符：" + "、".join(bad[:3])
+        )
+    codes = topics.normalize_codes(body.knowledge_points, p["subject"])
+    difficulty = (
+        body.difficulty
+        if body.difficulty is not None
+        else topics.clamp_difficulty(p.get("difficulty"))
+    )
+    store.apply_knowledge(
+        [
+            {
+                "id": pid,
+                "knowledge_points": codes,
+                "difficulty": difficulty or None,
+                "knowledge_source": "manual",
+            }
+        ]
+    )
+    store.put(
+        "moderation_logs",
+        {
+            "id": str(uuid4()),
+            "actor_id": user["id"],
+            "target_id": pid,
+            "kind": "problem",
+            "action": "knowledge",
+            "reason": "知识点：" + ",".join(codes),
+            "created_at": now(),
+        },
+    )
+    return {
+        "ok": True,
+        "knowledge_points": topics.resolve(codes, p["subject"]),
+        "difficulty": difficulty or None,
+    }
 
 
 @app.patch("/api/v1/admin/sources/{sid}")
@@ -1227,6 +2239,315 @@ def review_feedback(fid: str, body: FeedbackReview, request: Request):
             },
         )
     return {"ok": True}
+
+
+class AnnouncementInput(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    body: str = Field(min_length=1, max_length=10000)
+    published: bool = True
+    revision: int | None = Field(default=None, ge=1)
+
+
+@app.get("/api/v1/mailbox")
+def mailbox(request: Request, page: int = Query(default=1, ge=1)):
+    user = current_user(request)
+    response = outreach.available(lambda: store.announcement_page(user["id"], page, 12))
+    # The public inbox never exposes the publishing administrator's account ID.
+    for row in response["items"]:
+        row.pop("author_id", None)
+    return response
+
+
+@app.put("/api/v1/mailbox/{aid}/read")
+def read_announcement(aid: str, request: Request, body: dict):
+    user = current_user(request)
+    row = outreach.available(lambda: store.get("announcements", id=aid))
+    if not row or not row["published"]:
+        raise HTTPException(404, "公告不存在。")
+    if body.get("revision") != row["revision"]:
+        raise HTTPException(409, "公告已更新，请重新打开。")
+    outreach.available(
+        lambda: store.put(
+            "announcement_reads",
+            {
+                "id": user["id"] + ":" + aid,
+                "user_id": user["id"],
+                "announcement_id": aid,
+                "revision": row["revision"],
+            },
+        )
+    )
+    return {"ok": True}
+
+
+@app.get("/api/v1/admin/announcements")
+def admin_announcements(request: Request, page: int = Query(default=1, ge=1)):
+    user = require_admin(request)
+    return outreach.available(
+        lambda: store.announcement_page(user["id"], page, 12, admin=True)
+    )
+
+
+@app.post("/api/v1/admin/announcements")
+def publish_announcement(body: AnnouncementInput, request: Request):
+    user = require_admin(request)
+    return outreach.save_announcement(store, user, body, now())
+
+
+@app.put("/api/v1/admin/announcements/{aid}")
+def update_announcement(aid: str, body: AnnouncementInput, request: Request):
+    user = require_admin(request)
+    if body.revision is None:
+        raise HTTPException(400, "编辑公告需提供版本，请刷新后重试。")
+    return outreach.save_announcement(store, user, body, now(), aid)
+
+
+@app.get("/api/v1/me/invites")
+def invites(request: Request):
+    user = current_user(request)
+    code = outreach.invite_code(store, user["id"], now())
+    status = outreach.available(lambda: store.invite_status(user["id"]))
+    binding = outreach.available(
+        lambda: store.get("invite_registrations", id=user["id"])
+    )
+    return {
+        **status,
+        "code": code,
+        "required": 2,
+        "unlocked": status["confirmed"] >= 2,
+        "bound": bool(binding),
+        "download_ready": bool(config.RESOURCE_DOWNLOAD_URL),
+    }
+
+
+class InviteInput(BaseModel):
+    code: str = Field(min_length=1, max_length=10)
+
+
+@app.post("/api/v1/me/invites/bind")
+def bind_invite(body: InviteInput, request: Request):
+    user = current_user(request)
+    if not request.state.email_verified:
+        raise HTTPException(403, "请先验证注册邮箱，再绑定邀请人。")
+    inviter_id = outreach.resolve_inviter(store, body.code)
+    if not inviter_id or inviter_id == user["id"]:
+        raise HTTPException(400, "不能绑定自己的邀请码。")
+    status = outreach.available(
+        lambda: store.bind_invite(user["id"], inviter_id, now())
+    )
+    if status == "conflict":
+        raise HTTPException(409, "每个账号只能绑定一位邀请人。")
+    return {"ok": True}
+
+
+@app.get("/api/v1/me/resources")
+def invite_resource_link(request: Request, response: Response):
+    user = current_user(request)
+    status = outreach.available(lambda: store.invite_status(user["id"]))
+    if status["confirmed"] < 2:
+        raise HTTPException(403, "邀请 2 名用户后解锁下载。")
+    response.headers["Cache-Control"] = "private, no-store"
+    if not config.RESOURCE_DOWNLOAD_URL.startswith("https://"):
+        raise HTTPException(503, "资料下载地址配置无效。")
+    return {
+        "url": config.RESOURCE_DOWNLOAD_URL,
+        "extraction_code": config.RESOURCE_EXTRACTION_CODE,
+    }
+
+
+@app.get("/api/v1/me/resources/download")
+def download_invite_resource(request: Request):
+    return outreach.download_resource(store, current_user(request))
+
+
+def exam_section_or_404(sid):
+    section = store.get("exam_sections", id=sid)
+    paper = (
+        store.get("exam_papers", id=section["paper_id"]) if section else None
+    )
+    if not section or not paper or paper["status"] != "published":
+        raise HTTPException(404, "试题不存在或已下架。")
+    return section, paper
+
+
+def exam_questions(section):
+    return sorted(
+        store.list("exam_questions", section_id=section["id"]),
+        key=lambda q: q["order_index"],
+    )
+
+
+def exam_answers(questions):
+    wanted = {question["id"] for question in questions}
+    return [
+        answer
+        for answer in store.list("exam_question_answers")
+        if answer["question_id"] in wanted
+    ]
+
+
+@app.get("/api/v1/english/catalog")
+def english_catalog(request: Request):
+    user = current_user(request, False)
+    return english.catalog(store, user)
+
+
+@app.get("/api/v1/english/sections")
+def english_sections(
+    request: Request,
+    level: Literal["", "cet4", "cet6"] = "",
+    kind: str = Query(default="", max_length=40),
+    year: str = Query(default="", max_length=7),
+    q: str = Query(default="", max_length=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=12, ge=1, le=30),
+):
+    if kind and kind not in english.KINDS:
+        raise HTTPException(404, "题型不存在。")
+    user = current_user(request, False)
+    return english.section_page(
+        store,
+        user,
+        level=level,
+        kind=kind,
+        year=year,
+        q=q,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@app.get("/api/v1/english/sections/{sid}")
+def english_section(sid: str, request: Request):
+    section, paper = exam_section_or_404(sid)
+    questions = exam_questions(section)
+    user = current_user(request, False)
+    attempt = (
+        store.get("exam_attempts", user_id=user["id"], section_id=sid)
+        if user
+        else None
+    )
+    return english.section_detail(
+        section, paper, questions, exam_answers(questions), attempt
+    )
+
+
+@app.put("/api/v1/english/sections/{sid}/draft")
+def save_english_draft(sid: str, body: ExamAnswers, request: Request):
+    user = current_user(request)
+    section, paper = exam_section_or_404(sid)
+    questions = exam_questions(section)
+    try:
+        cleaned = english.normalize_answers(body.answers, questions, section["bank"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    prior = store.get(
+        "exam_attempts", user_id=user["id"], section_id=section["id"]
+    )
+    if prior and prior["status"] == "submitted":
+        raise HTTPException(409, "本组已提交，请先点击“再做一次”再保存草稿。")
+    if prior and body.revision is not None and prior["revision"] != body.revision:
+        raise HTTPException(409, "本组已在其他页面更新，请刷新后继续。")
+    row = english.new_attempt(user, section, questions, [], prior)
+    row["answers"] = cleaned
+    store.put("exam_attempts", row)
+    return english.attempt_payload(row)
+
+
+@app.post("/api/v1/english/sections/{sid}/submit")
+def submit_english_section(sid: str, body: ExamAnswers, request: Request):
+    user = current_user(request)
+    section, paper = exam_section_or_404(sid)
+    questions = exam_questions(section)
+    try:
+        cleaned = english.normalize_answers(body.answers, questions, section["bank"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    prior = store.get(
+        "exam_attempts", user_id=user["id"], section_id=section["id"]
+    )
+    if prior and body.revision is not None and prior["revision"] != body.revision:
+        raise HTTPException(409, "本组已在其他页面更新，请刷新后继续。")
+    retake = bool(prior and prior["status"] == "submitted")
+    row = prior or english.new_attempt(user, section, questions, [], prior)
+    row["answers"] = cleaned
+    answer_rows = exam_answers(questions)
+    graded = english.apply_submission(row, questions, answer_rows, retake=retake)
+    store.put("exam_attempts", row)
+    payload = english.section_detail(
+        section, paper, questions, answer_rows, row
+    )
+    payload["result"] = graded
+    return payload
+
+
+@app.post("/api/v1/english/sections/{sid}/retry")
+def retry_english_section(sid: str, request: Request):
+    user = current_user(request)
+    section, paper = exam_section_or_404(sid)
+    questions = exam_questions(section)
+    prior = store.get(
+        "exam_attempts", user_id=user["id"], section_id=section["id"]
+    )
+    if not prior or prior["status"] != "submitted":
+        raise HTTPException(409, "本组还没有提交记录。")
+    row = english.new_attempt(user, section, questions, [], prior)
+    row["attempt_no"] = (prior.get("attempt_no") or 1) + 1
+    store.put("exam_attempts", row)
+    return english.section_detail(
+        section, paper, questions, exam_answers(questions), row
+    )
+
+
+@app.get("/api/v1/english/attempts")
+def english_attempts(request: Request, page: int = Query(default=1, ge=1)):
+    user = current_user(request)
+    page_size = 20
+    rows = [
+        attempt
+        for attempt in store.list("exam_attempts", user_id=user["id"])
+        if attempt["status"] == "submitted"
+    ]
+    rows.sort(key=lambda row: row.get("submitted_at") or "", reverse=True)
+    total = len(rows)
+    start = (page - 1) * page_size
+    sections = {s["id"]: s for s in store.list("exam_sections")}
+    papers = {p["id"]: p for p in store.list("exam_papers")}
+    items = []
+    for attempt in rows[start : start + page_size]:
+        section = sections.get(attempt["section_id"])
+        paper = papers.get(section["paper_id"]) if section else None
+        if not section or not paper or paper["status"] != "published":
+            continue
+        item = english.section_summary(section, paper, attempt)
+        item["progress"] = english.public_attempt(attempt)
+        items.append(item)
+    return {"total": total, "page": page, "page_size": page_size, "items": items}
+
+
+@app.get("/api/v1/english/audio/{pid}")
+def english_audio(pid: str):
+    paper = store.get("exam_papers", id=pid)
+    if not paper or paper["status"] != "published" or not paper["audio_asset_id"]:
+        raise HTTPException(404, "听力音频不存在。")
+    asset = store.get("media_assets", id=paper["audio_asset_id"])
+    if not asset or asset.get("purpose") != "exam_audio":
+        raise HTTPException(404, "听力音频不存在。")
+    if config.MODE == "supabase":
+        data = store.request(
+            "POST",
+            f"/storage/v1/object/sign/{config.BUCKET}/{asset['path']}",
+            json={"expiresIn": 3600},
+        )
+        return RedirectResponse(config.SB_URL + "/storage/v1" + data["signedURL"])
+    path = config.ROOT / "data" / "assets" / asset["path"]
+    if not path.is_file():
+        raise HTTPException(404, "听力音频文件缺失，请联系管理员。")
+    return FileResponse(
+        path,
+        media_type=asset["content_type"],
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 # Built SPA is served by FastAPI for one-command local use. API routes stay first.

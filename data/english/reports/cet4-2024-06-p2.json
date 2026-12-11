@@ -1,0 +1,60 @@
+{
+  "paper": "cet4-2024-06-p2",
+  "warnings": [],
+  "sections": {
+    "cet4-2024-06-p2-writing": {
+      "kind": "writing",
+      "questions": 1
+    },
+    "cet4-2024-06-p2-listening-a": {
+      "kind": "listening_news",
+      "questions": 7
+    },
+    "cet4-2024-06-p2-listening-b": {
+      "kind": "listening_conversation",
+      "questions": 8
+    },
+    "cet4-2024-06-p2-listening-c": {
+      "kind": "listening_passage",
+      "questions": 10
+    },
+    "cet4-2024-06-p2-cloze": {
+      "kind": "banked_cloze",
+      "questions": 10
+    },
+    "cet4-2024-06-p2-matching": {
+      "kind": "matching",
+      "questions": 10
+    },
+    "cet4-2024-06-p2-reading-1": {
+      "kind": "careful_reading",
+      "questions": 5
+    },
+    "cet4-2024-06-p2-reading-2": {
+      "kind": "careful_reading",
+      "questions": 5
+    },
+    "cet4-2024-06-p2-translation": {
+      "kind": "translation",
+      "questions": 1
+    }
+  },
+  "overrides": [
+    "answers"
+  ],
+  "parser": {
+    "parts": [
+      "writing",
+      "listening",
+      "reading",
+      "translation"
+    ],
+    "missing": {}
+  },
+  "audio": {
+    "file": "cet4-2024-06-p2.mp3",
+    "duration_ms": 1415523,
+    "b_ms": 417220,
+    "c_ms": 847400
+  }
+}

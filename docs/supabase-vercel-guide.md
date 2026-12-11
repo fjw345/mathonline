@@ -1,8 +1,11 @@
 # Supabase + Vercel 部署指南
 
-适用于当前项目，更新日期：2026-10-13。推荐一个 Vercel 项目同时提供 Vue 页面和 FastAPI 接口，Supabase 保存账号、题库、学习记录与图片。先使用 Vercel 提供的 HTTPS 域名，不需要购买服务器或域名。
+> 文档状态（2026-11-17）：**部分过时；首次部署/重建流程参考。**
+> 运行版本以根目录锁文件为准（当前生产 Python 3.12）；迁移须核对现有库与仓库完整序列，正文列表不是最新升级状态。AI 配置以 [公共与个人模型](ai-model-options.md) 为准，不再要求线上禁用公共密钥；增量更新再读 [批次发布](release-2026-11-13-ops.md) 与 [事务修复](ai-merge-fixes.md)，勿重跑初始迁移。
 
-当前代码已包含云端适配和迁移，但尚未在真实 Supabase/Vercel 项目验收。本指南是首次部署步骤，最后的验证环节必须实际完成。
+适用于当前项目，更新日期：2026-11-13。推荐一个 Vercel 项目同时提供 Vue 页面和 FastAPI 接口，Supabase 保存账号、题库、学习记录与图片。先使用 Vercel 提供的 HTTPS 域名，不需要购买服务器或域名。
+
+当前线上项目已部署在 **https://www.mathonline.top/**；本指南用于首次部署或重建环境，最后的验证环节必须实际完成。已上线项目的增量升级按 [2026-11-13 线上发布手册](release-2026-11-13-ops.md) 执行，不要重跑初始迁移。
 
 ## 1. 准备代码与账号
 
@@ -37,18 +40,31 @@ npm.cmd --prefix frontend run build
 
 ## 3. 按顺序执行数据库迁移
 
-在 Supabase **SQL Editor** 中打开以下文件，逐个复制全文执行，确认成功后再执行下一个：
+在 Supabase **SQL Editor** 中打开以下文件，按文件名顺序逐个复制全文执行，确认成功后再执行下一个：
 
 1. `supabase/migrations/202610100001_initial.sql`
 2. `supabase/migrations/202610100002_answer_access.sql`
 3. `supabase/migrations/202610110001_collection_filters.sql`
 4. `supabase/migrations/202610120001_problem_feedback.sql`
+5. `supabase/migrations/202610230001_mistake_notebook.sql`
+6. `supabase/migrations/202611060001_problem_text.sql`
+7. `supabase/migrations/20261108121156_announcements_invites.sql`
+8. `supabase/migrations/20261110000000_ai_grading.sql`
+9. `supabase/migrations/202611130001_knowledge_points.sql`
+10. `supabase/migrations/202611130002_learning_analysis.sql`
+11. `supabase/migrations/202611130003_mock_exams.sql`
+12. `supabase/migrations/202611130004_practice_variants.sql`
+13. `supabase/migrations/20261113120000_shared_variants.sql`
+14. `supabase/migrations/20261113130000_image_transcript.sql`
+15. `supabase/migrations/20261113140000_user_ai_keys.sql`
 
-这些脚本用于新项目初始化，不要反复执行第一份来“修复”错误；它包含 `create table`，重复执行会报对象已存在。后续升级只执行新增迁移。
+这些脚本用于新项目初始化，不要反复执行第一份来“修复”错误；它包含 `create table`，重复执行会报对象已存在。后续升级只执行新增迁移；已上线项目升级到 2026-11-13 版本时，直接用发布包，不必重跑旧迁移。
+
+第 4 份迁移增加题目反馈表并取消逐题审核作为发布门槛；后续迁移依次增加错题清单、文字题面、更新信箱与邀请、AI 判分、知识点标签、学情分析、模拟卷、变式题、共享题池、图片作答转写与用户密钥。第 15 份依赖第 1 份的 `profiles` 表，第 14 份依赖第 8 份，第 13 份依赖第 12 份，顺序不能颠倒。
 
 第一份迁移会自动建立私有 `mathonline` Storage bucket，所以通常不需要手动再建。到 **Storage** 检查它存在且 **Public 关闭**；业务表启用 RLS，浏览器角色没有直接访问业务表的权限。不要添加允许任何人读取整个 bucket 的策略，图片由后端检查权限后签发短期链接。
 
-最后一份迁移增加题目反馈表，并取消逐题审核作为发布门槛。已发布题目可进入练习池，缺少答案的素材仍可保留为草稿。
+已发布题目可进入练习池，缺少答案的素材仍可保留为草稿。
 
 ## 4. 从本机导入首批题库
 
@@ -107,7 +123,13 @@ SUPABASE_SERVICE_ROLE_KEY=你的legacy-service-role-key
 SUPABASE_ANON_KEY=你的legacy-anon-key
 SUPABASE_BUCKET=mathonline
 LOCAL_PREVIEW_DRAFTS=false
+AI_BASE_URL=https://api.deepseek.com
+AI_MODEL=deepseek-chat
+AI_KEY_SECRET=按发布手册生成的32字节base64url
+AI_TIMEOUT=120
 ```
+
+`AI_API_KEY` 只用于标注脚本/管理员任务，用户功能改用各自保存的密钥；线上不要设置 `AI_ALLOW_SERVER_KEY=on`。`AI_KEY_SECRET` 用于加密用户密钥，生成命令见 [发布手册](release-2026-11-13-ops.md)。
 
 先确定 Vercel 的固定 Production Domain，例如 `mathonline-demo.vercel.app`，然后将 `APP_ORIGIN` 替换为该域名的完整 HTTPS 地址，不带路径或结尾斜杠。首次创建时若尚不确定，可先部署取得域名，再改变量并 **Redeploy**。环境变量修改不作用于已运行的旧部署。
 
@@ -190,9 +212,13 @@ Vercel **Logs/Functions** 查看 Python 异常；Supabase 查看 Auth、Database
 
 当前上传接口虽然允许单张 5 MB，Vercel 官方函数请求/响应体限制为 **4.5 MB**，multipart 本身还有额外开销。因此当前上线试用请先使用约 **3 MB 以下**的图片；界面的 5 MB 上限不能视作云端保证。要稳定支持原有 5 MB，应开发 Storage 签名直传与上传确认接口，或同步降低前后端上传上限。离线题库导入直接上传 Storage，不受 Vercel 请求体限制。
 
-当前云端业务存在逐条 Data API 查询，完整首批题库管理与图片请求可能比本地慢；前端普通请求有 20 秒超时，上传有 60 秒超时。还需真实验证函数耗时、会话刷新、邮件和社区并发操作。不要在 Vercel 临时磁盘保存持久数据，也不要直接把本地 28 项测试通过等同于线上已验收。
+云端题库列表的年份、题型、标签筛选及分页由数据库执行，关联图片、来源和个人状态批量读取；关键词搜索保持原有字面匹配，仍在服务端筛选。题库类别统计在每个函数实例中缓存 30 秒，题库更新后其他实例最多延迟 30 秒更新类别信息，题目状态与答案权限不使用该公共缓存。管理页批量读取答案和图片，题图接口只查询引用当前图片的题目。详情图片延迟加载并异步解码。上述优化无需新增 SQL，推送代码并等待 Vercel 部署即可。
+
+前端普通请求有 20 秒超时，上传有 60 秒超时。还需真实验证函数耗时、会话刷新、邮件和社区并发操作；模拟 Data API 测试只验证查询数量、分页及权限隔离，不代表目标网络的实测速度。不要在 Vercel 临时磁盘保存持久数据。
 
 ## 10. 后续更新与备份
+
+首页题库列表会为已发布题干批量签发 5 分钟 Storage 链接，浏览器直接读取私有 bucket 的题图，减少逐图经过函数的权限查询与重定向。答案和私人作答不走此优化，仍使用原权限接口。签发失败或链接过期时回退到原题图接口；短期链接在有效期内可访问，下架不会立即撤销已经签发的链接。此更新无需执行 SQL 或将 bucket 改为公开。
 
 代码修改推送 GitHub 后由 Vercel 重新部署；有新数据库迁移时，先确认兼容关系，再执行新增脚本。新题库使用稳定 ID、真实图片映射和类别标签导入，管理员人工修改默认不会被批量导入覆盖。
 

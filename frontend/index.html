@@ -3,15 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#164d43" />
+    <meta name="theme-color" content="#f7faff" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("mathonline_theme");
+          var dark =
+            saved === "dark" ||
+            (saved !== "light" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var mode = dark ? "dark" : "light";
+          document.documentElement.dataset.theme = mode;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", dark ? "#0b1120" : "#f7faff");
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta
       name="description"
-      content="来学数学：每日一题、随机练习、核对答案与回顾错题。"
+      content="来学数学：按知识点筛题、每日一题、随机练习、提交作答后核对参考答案，并回顾错题与学情。"
     />
-    <title>来学数学</title>
+    <title>嗟，来算 · 数学练习</title>
   </head>
   <body>
     <div id="app"></div>

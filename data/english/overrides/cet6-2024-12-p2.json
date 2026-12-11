@@ -1,0 +1,21 @@
+{
+  "banks": {
+    "banked_cloze": {
+      "A": "affectionate",
+      "B": "approximately",
+      "C": "elapses",
+      "D": "erode",
+      "E": "flattered",
+      "F": "flips",
+      "G": "halt",
+      "H": "overburdened",
+      "I": "predominates",
+      "J": "propagate",
+      "K": "scenario",
+      "L": "shadow",
+      "M": "tentatively",
+      "N": "typically",
+      "O": "vigorous"
+    }
+  }
+}

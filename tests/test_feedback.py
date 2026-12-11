@@ -12,7 +12,9 @@ def test_feedback_validation_privacy_and_answer_permissions(env):
     path = "/api/v1/problems/test-q1/feedback"
     data = {"kind": "incomplete", "detail": "  缺少第二问  ", "problem_version": 1}
     assert guest.post(path, json=data).status_code == 401
-    assert one.post(path, json={**data, "kind": "invalid"}).status_code == 422
+    invalid = one.post(path, json={**data, "kind": "invalid"})
+    assert invalid.status_code == 422
+    assert invalid.json() == {"detail": "请检查反馈类型参数。"}
     assert one.post(path, json={**data, "detail": "x" * 2001}).status_code == 422
     assert (
         one.post(path, json={**data, "kind": "other", "detail": " "}).status_code == 400

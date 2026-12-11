@@ -6,16 +6,31 @@ import Problem from "./views/Problem.vue";
 import Auth from "./views/Auth.vue";
 import Learning from "./views/Learning.vue";
 import Admin from "./views/Admin.vue";
-import "./style.css";
+import { initTheme } from "./theme";
+import "./styles/theme.css";
+import "./styles/pages.css";
+import "./styles/motion.css";
+import "./styles/english.css";
+initTheme();
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: "/", component: Library },
     { path: "/problems/:id", component: Problem },
+    { path: "/english", component: () => import("./views/English.vue") },
+    {
+      path: "/english/:id",
+      component: () => import("./views/EnglishSection.vue"),
+    },
     { path: "/practice", component: Problem },
     { path: "/daily", component: Problem },
+    { path: "/mock", component: () => import("./views/Mock.vue") },
+    { path: "/mock/:id", component: () => import("./views/MockPaper.vue") },
+    { path: "/forum", component: () => import("./views/Forum.vue") },
     { path: "/auth", component: Auth },
     { path: "/me", component: Learning },
+    { path: "/mailbox", component: () => import("./views/Mailbox.vue") },
+    { path: "/invites", component: () => import("./views/Invites.vue") },
     { path: "/admin", component: Admin },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],

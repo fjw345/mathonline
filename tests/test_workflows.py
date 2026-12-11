@@ -1,11 +1,26 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
 from conftest import submit
 
 from backend import config, domain, importer, main
 from backend.store import LocalStore
 from scripts.build_image_manifest import parse_name
+
+
+def test_admin_bank_pagination_search_and_permissions(env):
+    client = env["admin"]
+    first = client.get("/api/v1/admin/problems?page=1&page_size=2").json()
+    second = client.get("/api/v1/admin/problems?page=2&page_size=2").json()
+    assert first["total"] == second["total"] == 3
+    assert len(first["items"]) == 2 and len(second["items"]) == 1
+    assert not ({p["id"] for p in first["items"]} & {p["id"] for p in second["items"]})
+    result = client.get("/api/v1/admin/problems?page=1&q=test-q2").json()
+    assert result["total"] == 1 and result["items"][0]["id"] == "test-q2"
+    assert client.get("/api/v1/admin/problems?page=0").status_code == 422
+    assert env["one"].get("/api/v1/admin/problems?page=1").status_code == 403
 
 
 def test_screenshot_names_and_order():
@@ -48,7 +63,61 @@ def test_filters_and_no_answer_leak(env):
     assert guest.get("/api/v1/practice/random?year=1900").status_code == 404
     assert guest.get("/api/v1/problems/test-q1/answer").status_code == 401
     assert guest.get("/api/v1/media/answer-image").status_code == 403
-    assert guest.get("/api/v1/media/question-image").status_code == 200
+    assert guest.get("/api/v1/media/question-image").status_code == 403
+    assert env["one"].get("/api/v1/media/question-image").status_code == 403
+
+
+def test_public_problem_page_size_accepts_both_spellings(env):
+    guest = env["guest"]
+    path = "/api/v1/problems"
+    assert len(guest.get(path).json()["items"]) == 3
+    for query in ("page_size=2", "pageSize=2", "page_size=2&pageSize=2"):
+        response = guest.get(f"{path}?{query}")
+        assert response.status_code == 200
+        assert response.json()["total"] == 3
+        assert len(response.json()["items"]) == 2
+    for query in ("page_size=2&pageSize=1", "pageSize=101", "pageSize=0"):
+        assert guest.get(f"{path}?{query}").status_code == 400
+
+
+def test_api_trailing_slash_preserves_query_and_post_body(env):
+    guest = env["guest"]
+    path = "/api/v1/problems"
+    canonical = guest.get(path + "?page_size=1")
+    with_slash = guest.get(path + "/?page_size=1", follow_redirects=False)
+    assert with_slash.status_code == 200
+    assert with_slash.json() == canonical.json()
+    assert len(with_slash.json()["items"]) == 1
+    missing = guest.get("/api/v1/unknown-route/", follow_redirects=False)
+    assert missing.status_code == 404
+    assert isinstance(missing.json()["detail"], str)
+
+    daily = env["one"].post(
+        "/api/v1/practice/daily/", json={"type": "blank"}, follow_redirects=False
+    )
+    assert daily.status_code == 200
+    assert daily.json()["assignment"]["filters"] == {"type": "blank"}
+
+
+def test_request_validation_returns_safe_chinese_detail(env):
+    response = env["guest"].get("/api/v1/problems?page=invalid")
+    assert response.status_code == 422
+    assert response.json() == {"detail": "请检查页码参数。"}
+    response = env["guest"].get("/api/v1/problems?pageSize=invalid")
+    assert response.status_code == 422
+    assert response.json() == {"detail": "请检查每页题数参数。"}
+    response = env["guest"].post(
+        "/api/v1/auth/register",
+        json={"email": "invalid-email", "password": "private-test-input"},
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "请检查邮箱参数。"}
+    response = env["one"].patch(
+        "/api/v1/me/problems/test-q1/self-assessment",
+        json={"result": "unexpected", "revision": 1},
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "请检查结果参数。"}
 
 
 def test_collection_filters_ignore_removed_dimensions_and_extend_with_bank(env):
@@ -61,7 +130,7 @@ def test_collection_filters_ignore_removed_dimensions_and_extend_with_bank(env):
     db.put("problems", second)
     removed = "group_name=不存在&subject=不存在&source_id=不存在&difficulty=5"
     catalog = guest.get("/api/v1/catalog").json()
-    assert set(catalog) == {"total", "years", "tags", "counts"}
+    assert set(catalog) == {"total", "years", "tags", "knowledge", "counts"}
     assert "全国大学生数学竞赛·非数" in catalog["tags"]
     assert "考研数学" in catalog["tags"]
     assert guest.get("/api/v1/problems?" + removed).json()["total"] == 3
@@ -171,6 +240,24 @@ def test_daily_selection_is_read_only_until_opened_and_locks_filters(env):
     assert client.get("/api/v1/me").json()["stats"]["checkins"] == 0
 
 
+@pytest.mark.parametrize("year", [2025, "2025", "1900,2025", [1900, "2025"]])
+def test_daily_accepts_partial_filters_with_different_year_forms(env, year):
+    client = env["one"]
+    path = "/api/v1/practice/daily"
+    invalid = client.post(path, json={"year": {"value": 2025}, "tag": "测试"})
+    assert invalid.status_code == 422
+    assert invalid.json() == {"detail": "请检查年份参数。"}
+    assert client.get(path).json() == {"assignment": None}
+
+    response = client.post(path, json={"year": year, "tag": "测试"})
+    assert response.status_code == 200
+    assert response.json()["problem"]["year"] == 2025
+    assert response.json()["assignment"]["filters"] == {
+        "year": "2025" if isinstance(year, int) else year,
+        "tag": "测试",
+    }
+
+
 def test_self_assessment_daily_and_history(env):
     c = env["one"]
     first = c.post("/api/v1/practice/daily", json={"type": "blank"}).json()
@@ -222,7 +309,7 @@ def test_answer_requires_successful_submission_or_give_up(env):
     data = one.post(give_up, json={"problem_version": 1}).json()
     assert data["answer_unlocked"] and data["progress"] is None
     assert one.get(url).json()["images"]
-    assert one.get("/api/v1/media/answer-image").status_code == 200
+    assert one.get("/api/v1/media/answer-image").status_code == 403
     assert two.get(url).status_code == 403
     assert two.get("/api/v1/media/answer-image").status_code == 403
     assert not two.get("/api/v1/problems/test-q1").json()["answer_unlocked"]
