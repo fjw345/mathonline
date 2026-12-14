@@ -103,6 +103,27 @@ def transcribe_images(user, image_ids, repository):
     return {"text": text, "model": model, "images": len(data_urls)}
 
 
+def answer_data_urls(image_ids, repository):
+    """读取参考答案图片并转 data URL，供得分点区域定位使用。
+
+    答案图属于题库内容，不校验 owner/purpose；单张读取或转换失败则跳过该图，
+    保证其余图片仍可参与定位。
+    """
+    data_urls = []
+    for aid in (image_ids or [])[:MAX_IMAGES]:
+        try:
+            asset = repository.get("media_assets", id=aid)
+        except Exception:
+            continue
+        if not asset:
+            continue
+        try:
+            data_urls.append(_image_data_url(asset))
+        except VisionUnavailable:
+            continue
+    return data_urls
+
+
 def _cached(user, problem, state, image_ids, repository):
     try:
         row = repository.get(

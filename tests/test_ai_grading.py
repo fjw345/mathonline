@@ -169,7 +169,9 @@ def test_rubric_cache_reuses_and_invalidates_on_answer_change(ai, monkeypatch):
     assert [item["id"] for item in points] == [1, 2]
     assert state["calls"] == 1
     cached = db.get("problem_rubrics", problem_id="test-q2")
-    assert cached["answer_hash"] == hashlib.sha256(first.encode("utf-8")).hexdigest()
+    assert cached["answer_hash"] == hashlib.sha256(
+        (first + grading._RUBRIC_SCHEMA).encode("utf-8")
+    ).hexdigest()
     assert cached["model"] == "stub-model"
     again = grading.rubric_for(problem, {"text": first})
     assert [item["point"] for item in again] == ["求出导数", "代入求值"]
@@ -179,7 +181,9 @@ def test_rubric_cache_reuses_and_invalidates_on_answer_change(ai, monkeypatch):
     assert [item["point"] for item in regraded] == ["求出导数", "代入求值"]
     assert state["calls"] == 2
     updated = db.get("problem_rubrics", problem_id="test-q2")
-    assert updated["answer_hash"] == hashlib.sha256(second.encode("utf-8")).hexdigest()
+    assert updated["answer_hash"] == hashlib.sha256(
+        (second + grading._RUBRIC_SCHEMA).encode("utf-8")
+    ).hexdigest()
     assert updated["answer_hash"] != cached["answer_hash"]
     assert ai["http"] == []
 
@@ -320,3 +324,64 @@ def test_grade_endpoint_rejects_choice_problem(ai):
     assert response.status_code == 400
     assert response.json()["detail"] == "选择题已自动判分。"
     assert db.get("problem_grading", problem_id="test-q2") is None
+
+
+def test_coerce_boxes_normalizes_both_scales():
+    points = [{"id": 1, "point": "A"}, {"id": 2, "point": "B"}, {"id": 3, "point": "C"}]
+    payload = {
+        "points": [
+            {"id": 1, "box": [0, 0, 500, 1000]},
+            {"id": 2, "box": [250, 250, 750, 750]},
+            {"id": 3, "box": None},
+        ]
+    }
+    boxes = grading._coerce_boxes(payload, points, 1)
+    assert boxes[0] == {"image": 0, "x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0}
+    assert boxes[1] == {"image": 0, "x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5}
+    assert boxes[2] is None
+    # 0–1 归一化口径同样成立。
+    payload = {"points": [{"id": 1, "box": [0.1, 0.2, 0.9, 0.8]}]}
+    boxes = grading._coerce_boxes(payload, points[:1], 1)
+    assert boxes[0] == {"image": 0, "x": 0.1, "y": 0.2, "w": 0.8, "h": 0.6}
+
+
+def test_rubric_attaches_boxes_from_vision(ai, monkeypatch):
+    monkeypatch.setattr(config, "AI_ENABLED", True)
+    state = {"rubric": ["求出导数", "代入求值"], "hits": [True, True], "calls": 0}
+    monkeypatch.setattr(grading, "_chat", chat_stub(state))
+    located = [
+        {"image": 0, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1},
+        None,
+    ]
+    monkeypatch.setattr(grading, "_locate_boxes", lambda *a, **k: located)
+    points = grading.rubric_for(solution_problem(), {"text": "详解：先求导，再代入。"})
+    assert points[0]["box"] == located[0]
+    assert "box" not in points[1]
+    assert state["calls"] == 1
+    # 缓存命中也保留 box。
+    again = grading.rubric_for(solution_problem(), {"text": "详解：先求导，再代入。"})
+    assert again[0]["box"] == located[0]
+    assert state["calls"] == 1
+    assert ai["http"] == []
+
+
+def test_judge_solution_passes_through_box(ai, monkeypatch):
+    monkeypatch.setattr(config, "AI_ENABLED", True)
+    state = {"rubric": ["求出导数"], "hits": [True], "calls": 0}
+    monkeypatch.setattr(grading, "_chat", chat_stub(state))
+    box = {"image": 0, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1}
+    monkeypatch.setattr(grading, "_locate_boxes", lambda *a, **k: [box])
+    full = grading.judge(solution_problem(), {"text": "详解：先求导。"}, "作答")
+    assert full["points"][0]["box"] == box
+    assert ai["http"] == []
+
+
+def test_locate_boxes_degrades_without_vision(ai, monkeypatch):
+    monkeypatch.setattr(config, "AI_ENABLED", True)
+    state = {"rubric": ["求出导数"], "hits": [True], "calls": 0}
+    monkeypatch.setattr(grading, "_chat", chat_stub(state))
+    # 视觉模型未配置：_locate_boxes 直接返回空，不发起任何调用。
+    monkeypatch.setattr(grading.ai, "vision_settings", lambda: ("", "", ""))
+    points = grading.rubric_for(solution_problem(), {"text": "详解：先求导。"})
+    assert "box" not in points[0]
+    assert ai["http"] == []

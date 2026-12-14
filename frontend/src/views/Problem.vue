@@ -40,6 +40,9 @@ import type {
 } from "../types";
 import ImageGallery from "../components/ImageGallery.vue";
 import MarkdownContent from "../components/MarkdownContent.vue";
+import AnswerImageWithBoxes, {
+  type BoxedPoint,
+} from "../components/AnswerImageWithBoxes.vue";
 import PracticeFilterForm from "../components/PracticeFilters.vue";
 import {
   practiceFilterQuery,
@@ -123,6 +126,33 @@ const aiPanel = computed(() => {
     transcript: g.transcript || "",
   };
 });
+const activePoint = ref<number | null>(null);
+const boxedPoints = computed<BoxedPoint[]>(() =>
+  (aiPanel.value?.points ?? [])
+    .map((point, index) => ({ index, point }))
+    .filter((item) => item.point.box)
+    .map((item) => ({
+      index: item.index,
+      box: item.point.box!,
+      hit: item.point.hit,
+    })),
+);
+function locateBox(index: number) {
+  activePoint.value = index;
+  nextTick(() =>
+    document
+      .getElementById(`answer-box-${index}`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+  );
+}
+function locatePointItem(index: number) {
+  activePoint.value = index;
+  nextTick(() =>
+    document
+      .getElementById(`ai-point-${index}`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+  );
+}
 const selfAssessment = computed(() => {
   const p = problem.value?.progress;
   if (!p || p.outdated) return undefined;
@@ -1311,6 +1341,15 @@ async function comment(s: Solution) {
                   <MarkdownContent :source="answer.text" />
                 </div>
                 <p v-else class="answer-lock-note">暂无文字答案。</p>
+                <div v-if="boxedPoints.length" class="answer-boxes">
+                  <AnswerImageWithBoxes
+                    :images="answer.images"
+                    :points="boxedPoints"
+                    :active-index="activePoint"
+                    label="参考答案"
+                    @select="locatePointItem"
+                  />
+                </div>
               </div>
               <section
                 v-if="needsGradingChoice"
@@ -1373,9 +1412,17 @@ async function comment(s: Solution) {
                 <ul v-if="aiPanel.points.length" class="ai-points">
                   <li
                     v-for="(item, index) in aiPanel.points"
+                    :id="'ai-point-' + index"
                     :key="index"
                     class="ai-point"
-                    :class="item.hit ? 'is-hit' : 'is-miss'"
+                    :class="[
+                      item.hit ? 'is-hit' : 'is-miss',
+                      {
+                        'is-clickable': item.box,
+                        'is-active': index === activePoint,
+                      },
+                    ]"
+                    @click="item.box && locateBox(index)"
                   >
                     <span class="ai-point-mark" aria-hidden="true">
                       <Check v-if="item.hit" :size="13" />
