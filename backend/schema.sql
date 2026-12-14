@@ -297,3 +297,55 @@ CREATE TABLE IF NOT EXISTS exam_attempts (
 CREATE INDEX IF NOT EXISTS exam_attempts_owner ON exam_attempts(user_id,updated_at DESC);
 INSERT OR IGNORE INTO schema_migrations VALUES (15);
 
+-- 生存模式：单轮挑战主表与开局锁定的有序题目及逐题结算表。
+CREATE TABLE IF NOT EXISTS survival_runs (
+ id TEXT PRIMARY KEY,
+ user_id TEXT NOT NULL REFERENCES profiles(id),
+ mode TEXT NOT NULL CHECK(mode IN ('ranked','custom')),
+ track_id TEXT NOT NULL DEFAULT '',
+ track_label TEXT NOT NULL,
+ filters TEXT NOT NULL DEFAULT '{}',
+ rule_version TEXT NOT NULL DEFAULT 'v1-cb',
+ grading_model TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL CHECK(status IN ('active','finished')),
+ end_reason TEXT NOT NULL DEFAULT '',
+ hp_half INTEGER NOT NULL,
+ max_hp_half INTEGER NOT NULL DEFAULT 20,
+ current_index INTEGER NOT NULL DEFAULT 0,
+ total_count INTEGER NOT NULL,
+ passed_count INTEGER NOT NULL DEFAULT 0,
+ settled_count INTEGER NOT NULL DEFAULT 0,
+ voided_count INTEGER NOT NULL DEFAULT 0,
+ started_at TEXT NOT NULL,
+ finished_at TEXT,
+ updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS survival_one_active_per_user ON survival_runs(user_id) WHERE status='active';
+CREATE INDEX IF NOT EXISTS survival_leaderboard_idx ON survival_runs(mode, track_id, rule_version, status, finished_at DESC);
+CREATE INDEX IF NOT EXISTS survival_user_history_idx ON survival_runs(user_id, finished_at DESC);
+
+CREATE TABLE IF NOT EXISTS survival_run_items (
+ id TEXT PRIMARY KEY,
+ run_id TEXT NOT NULL REFERENCES survival_runs(id) ON DELETE CASCADE,
+ seq INTEGER NOT NULL,
+ problem_id TEXT NOT NULL REFERENCES problems(id),
+ problem_version INTEGER NOT NULL,
+ problem_type TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('pending','current','settled','voided')),
+ outcome TEXT NOT NULL DEFAULT '',
+ hp_delta_half INTEGER NOT NULL DEFAULT 0,
+ hp_after_half INTEGER NOT NULL DEFAULT 0,
+ submitted_text TEXT NOT NULL DEFAULT '',
+ submitted_options TEXT NOT NULL DEFAULT '[]',
+ grading_source TEXT NOT NULL DEFAULT '',
+ grading_model TEXT NOT NULL DEFAULT '',
+ score INTEGER NOT NULL DEFAULT 0,
+ max_score INTEGER NOT NULL DEFAULT 1,
+ grading_detail TEXT NOT NULL DEFAULT '{}',
+ settled_at TEXT,
+ UNIQUE(run_id, seq)
+);
+CREATE INDEX IF NOT EXISTS survival_items_run ON survival_run_items(run_id, seq);
+INSERT OR IGNORE INTO schema_migrations VALUES (16);
+
+

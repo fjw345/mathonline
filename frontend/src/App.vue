@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarCheck,
   Dices,
+  Flame,
   Target,
   MessagesSquare,
   GraduationCap,
@@ -61,6 +62,13 @@ const nav = [
     key: "mock",
   },
   {
+    path: "/survival",
+    label: "生存模式",
+    short: "生存",
+    icon: Flame,
+    key: "survival",
+  },
+  {
     path: "/forum",
     label: "论坛",
     short: "论坛",
@@ -86,6 +94,8 @@ const pageKey = computed(() => {
   if (path === "/daily") return "daily";
   if (path === "/mock") return "mock";
   if (path.startsWith("/mock/")) return "mock-paper";
+  if (path === "/survival") return "survival";
+  if (path.startsWith("/survival/")) return "survival-run";
   if (path === "/forum") return "forum";
   if (path === "/me") return "me";
   if (path === "/mailbox") return "mailbox";
@@ -102,6 +112,7 @@ const pageClass = computed(() => {
   if (key === "english-section") return "problem-page english-section-page";
   if (key === "english") return "english-page";
   if (key === "mock-paper") return "problem-page mock-paper-page";
+  if (key === "survival-run") return "problem-page survival-run-page";
   return key + "-page";
 });
 
@@ -113,6 +124,8 @@ function active(key: string) {
   if (key === "english")
     return path === "/english" || path.startsWith("/english/");
   if (key === "mock") return path === "/mock" || path.startsWith("/mock/");
+  if (key === "survival")
+    return path === "/survival" || path.startsWith("/survival/");
   return path === "/" + key;
 }
 

@@ -472,3 +472,137 @@ export interface EnglishCatalog {
 export interface EnglishAttemptItem extends EnglishSectionSummary {
   progress: EnglishAttemptSummary;
 }
+
+export interface SurvivalRun {
+  id: string;
+  mode: "ranked" | "custom";
+  track_id: string;
+  track_label: string;
+  filters: Record<string, string>;
+  rule_version: string;
+  grading_model: string;
+  status: "active" | "finished";
+  end_reason: "" | "hp_zero" | "exhausted" | "abandoned";
+  hp_half: number;
+  max_hp_half: number;
+  hp: number;
+  max_hp: number;
+  current_index: number;
+  total_count: number;
+  passed_count: number;
+  settled_count: number;
+  voided_count: number;
+  accuracy: number | null;
+  started_at: string;
+  finished_at: string | null;
+  updated_at: string;
+}
+
+export interface SurvivalTrack {
+  id: string;
+  label: string;
+  description: string;
+  types: string[];
+  total_count: number;
+  choice_count: number;
+  blank_count: number;
+  ready: boolean;
+  needs_ai: boolean;
+  best_run: SurvivalRun | null;
+}
+
+export interface SurvivalAnswer {
+  text: string;
+  correct_options: string[];
+  images: ImageAsset[];
+  provenance: string;
+}
+
+export interface SurvivalItem {
+  id: string;
+  seq: number;
+  problem_id: string;
+  problem_version: number;
+  problem_type: "choice" | "blank";
+  status: "pending" | "current" | "settled" | "voided";
+  outcome: "" | "correct" | "incorrect" | "give_up";
+  hp_delta_half: number;
+  hp_delta: number;
+  hp_after_half: number;
+  hp_after: number;
+  submitted_text: string;
+  submitted_options: string[];
+  grading_source: "" | "choice" | "algorithm" | "ai" | "give_up";
+  grading_model: string;
+  score: number;
+  max_score: number;
+  grading_detail: Record<string, unknown>;
+  settled_at: string | null;
+  title: string;
+  year: number;
+  tags: string[];
+  knowledge_points: KnowledgePoint[];
+  question_text: string;
+  choice_options: string[];
+  multiple: boolean;
+  answer?: SurvivalAnswer;
+}
+
+export interface SurvivalOverview {
+  rule_version: string;
+  initial_hp: number;
+  max_hp: number;
+  min_candidates: number;
+  public_ai_available: boolean;
+  public_ai_reason: string;
+  public_model: string;
+  user_ai_available: boolean;
+  tracks: SurvivalTrack[];
+  active_run: SurvivalRun | null;
+  recent_runs: SurvivalRun[];
+  catalog: {
+    total: number;
+    years: number[];
+    tags: string[];
+    knowledge: KnowledgeFilterOption[];
+  };
+}
+
+export interface SurvivalRunDetail {
+  run: SurvivalRun;
+  ranked_eligible: boolean;
+  items: SurvivalItem[];
+}
+
+export interface SurvivalSubmitResponse {
+  available: boolean;
+  voided: boolean;
+  reason: string;
+  run: SurvivalRun;
+  item: SurvivalItem;
+  answer: SurvivalAnswer | null;
+}
+
+export interface SurvivalLeaderboardEntry {
+  rank: number;
+  user_id: string;
+  nickname: string;
+  avatar_url: string;
+  passed_count: number;
+  settled_count: number;
+  accuracy: number;
+  hp: number;
+  max_hp: number;
+  end_reason: string;
+  finished_at: string;
+  is_me: boolean;
+}
+
+export interface SurvivalLeaderboardResponse {
+  track: { id: string; label: string; description: string };
+  period: "week" | "month" | "all";
+  rule_version: string;
+  total: number;
+  items: SurvivalLeaderboardEntry[];
+  my_entry: SurvivalLeaderboardEntry | null;
+}

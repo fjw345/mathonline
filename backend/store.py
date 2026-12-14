@@ -30,6 +30,8 @@ JSON_FIELDS = {
     "options",
     "bank",
     "answers",
+    "submitted_options",
+    "grading_detail",
 }
 BOOL_FIELDS = {
     "multiple",
@@ -78,6 +80,8 @@ TABLES = {
     "exam_questions",
     "exam_question_answers",
     "exam_attempts",
+    "survival_runs",
+    "survival_run_items",
 }
 PRIMARY = {
     "problem_answers": "problem_id",
@@ -215,6 +219,8 @@ class LocalStore:
             }:
                 db.execute("ALTER TABLE profiles ADD COLUMN avatar_asset_id TEXT")
             db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (14)")
+            db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (15)")
+            db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (16)")
             db.commit()
 
     def connect(self):
@@ -253,6 +259,12 @@ class LocalStore:
     def put(self, table, data):
         with self.transaction() as tx:
             return tx.put(table, data)
+
+    def put_many(self, table, rows):
+        if not rows:
+            return
+        with self.transaction() as tx:
+            tx.put_many(table, rows)
 
     def delete(self, table, **where):
         with self.transaction() as tx:
@@ -425,6 +437,32 @@ class LocalStoreView:
         )
         return self.get(table, **{pk: data[pk]})
 
+    def put_many(self, table, rows):
+        assert table in TABLES
+        if not rows:
+            return
+        columns = self.table_columns(table)
+        pk = PRIMARY.get(table, "id")
+        keys = list(rows[0])
+        assert set(keys) <= columns
+        updates = ",".join(f"{k}=excluded.{k}" for k in keys if k != pk)
+        sql = (
+            f"INSERT INTO {table} ({','.join(keys)}) VALUES ({','.join('?' for _ in keys)}) "
+            f"ON CONFLICT({pk}) DO UPDATE SET {updates}"
+        )
+        batch = []
+        for data in rows:
+            assert list(data) == keys
+            batch.append(
+                [
+                    json.dumps(data[k], ensure_ascii=False)
+                    if k in JSON_FIELDS
+                    else data[k]
+                    for k in keys
+                ]
+            )
+        self.db.executemany(sql, batch)
+
     def delete(self, table, **where):
         assert table in TABLES and where
         columns = self.table_columns(table)
@@ -491,6 +529,18 @@ class SupabaseStore:
             json=data,
         )
         return rows[0]
+
+    def put_many(self, table, rows):
+        assert table in TABLES
+        for start in range(0, len(rows), 200):
+            chunk = rows[start : start + 200]
+            self.request(
+                "POST",
+                f"/rest/v1/{table}",
+                params={"on_conflict": PRIMARY.get(table, "id")},
+                headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+                json=chunk,
+            )
 
     def delete(self, table, **where):
         assert table in TABLES and where

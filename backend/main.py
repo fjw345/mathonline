@@ -32,6 +32,7 @@ from . import (
     mockexam,
     outreach,
     question_gen,
+    survival,
     topics,
     user_ai,
     variants,
@@ -202,6 +203,19 @@ class ExamAnswers(BaseModel):
         if sum(len("".join(v)) for v in value.values()) > 60000:
             raise ValueError("答案过长")
         return value
+
+
+class SurvivalStartInput(BaseModel):
+    mode: Literal["ranked", "custom"]
+    track_id: str = Field(default="", max_length=60)
+    filters: dict = Field(default_factory=dict)
+
+
+class SurvivalSubmitInput(BaseModel):
+    seq: int = Field(ge=0)
+    selected_options: list[str] = Field(default_factory=list, max_length=20)
+    text: str = Field(default="", max_length=20000)
+    give_up: bool = False
 
 
 class Decision(BaseModel):
@@ -2548,6 +2562,75 @@ def english_audio(pid: str):
         media_type=asset["content_type"],
         headers={"Cache-Control": "public, max-age=86400"},
     )
+
+
+@app.get("/api/v1/survival/overview")
+def survival_overview(request: Request):
+    user = current_user(request, False)
+    if user:
+        ai.bind_user(user["id"])
+    try:
+        return survival.overview(user, store)
+    finally:
+        ai.clear_user()
+
+
+@app.post("/api/v1/survival/runs")
+def survival_start(body: SurvivalStartInput, request: Request):
+    user = current_user(request)
+    return survival.start_run(user, body.mode, body.track_id, body.filters, store)
+
+
+@app.get("/api/v1/survival/runs/active")
+def survival_active(request: Request):
+    user = current_user(request)
+    return survival.get_active(user, store)
+
+
+@app.post("/api/v1/survival/runs/{run_id}/submit")
+def survival_submit(run_id: str, body: SurvivalSubmitInput, request: Request):
+    user = current_user(request)
+    ai.bind_user(user["id"])
+    try:
+        return survival.submit_item(
+            user,
+            run_id,
+            body.seq,
+            body.selected_options,
+            body.text,
+            body.give_up,
+            store,
+        )
+    finally:
+        ai.clear_user()
+
+
+@app.post("/api/v1/survival/runs/{run_id}/next")
+def survival_next(run_id: str, request: Request):
+    user = current_user(request)
+    return survival.next_item(user, run_id, store)
+
+
+@app.post("/api/v1/survival/runs/{run_id}/abandon")
+def survival_abandon(run_id: str, request: Request):
+    user = current_user(request)
+    return survival.abandon_run(user, run_id, store)
+
+
+@app.get("/api/v1/survival/runs/{run_id}")
+def survival_detail(run_id: str, request: Request):
+    user = current_user(request)
+    return survival.get_run_detail(user, run_id, store)
+
+
+@app.get("/api/v1/survival/leaderboard")
+def survival_leaderboard(
+    request: Request,
+    track_id: str = "all-math",
+    period: Literal["week", "month", "all"] = "week",
+):
+    user = current_user(request, False)
+    return survival.leaderboard(user, track_id, period, store)
 
 
 # Built SPA is served by FastAPI for one-command local use. API routes stay first.

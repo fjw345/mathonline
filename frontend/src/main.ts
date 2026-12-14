@@ -11,6 +11,7 @@ import "./styles/theme.css";
 import "./styles/pages.css";
 import "./styles/motion.css";
 import "./styles/english.css";
+import "./styles/survival.css";
 initTheme();
 const router = createRouter({
   history: createWebHistory(),
@@ -26,6 +27,11 @@ const router = createRouter({
     { path: "/daily", component: Problem },
     { path: "/mock", component: () => import("./views/Mock.vue") },
     { path: "/mock/:id", component: () => import("./views/MockPaper.vue") },
+    { path: "/survival", component: () => import("./views/Survival.vue") },
+    {
+      path: "/survival/runs/:id",
+      component: () => import("./views/SurvivalRun.vue"),
+    },
     { path: "/forum", component: () => import("./views/Forum.vue") },
     { path: "/auth", component: Auth },
     { path: "/me", component: Learning },

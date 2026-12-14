@@ -1,0 +1,378 @@
+/* ============================================================
+   生存模式样式（大厅 / 排行榜 / 闯关 HUD / 复盘）
+   ============================================================ */
+
+.inline-icon {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
+.survival-section {
+  margin-top: 28px;
+}
+
+.survival-notice {
+  margin-bottom: 18px;
+}
+
+.survival-active-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px 24px;
+  border: 1px solid var(--line-strong);
+  background: var(--signal-dim);
+}
+
+.survival-active-meta h2 {
+  margin: 8px 0 4px;
+  font-size: 20px;
+}
+
+.survival-active-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: none;
+}
+
+.survival-track-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 16px;
+}
+
+.survival-track-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+}
+
+.survival-track-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.survival-track-card h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.survival-track-desc {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.survival-track-best {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 14px;
+}
+
+.survival-track-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.survival-custom-card {
+  margin-top: 24px;
+  padding: 18px 22px;
+}
+
+.survival-collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  color: var(--fg);
+}
+
+.collapse-arrow {
+  flex: none;
+  transition: transform 0.18s var(--ease);
+}
+
+.collapse-arrow.is-open {
+  transform: rotate(180deg);
+}
+
+.survival-custom-body {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.survival-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.survival-history-list {
+  display: grid;
+  gap: 12px;
+}
+
+.survival-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.survival-history-row:hover {
+  border-color: var(--line-strong);
+}
+
+.survival-history-score {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  flex: none;
+}
+
+.survival-board-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 18px 22px;
+}
+
+.survival-period-tabs {
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-soft);
+}
+
+.survival-board-note {
+  margin: 14px 0 12px;
+}
+
+.survival-my-rank {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 20px;
+  margin-bottom: 14px;
+  background: var(--signal-dim);
+}
+
+.survival-board-table-wrap {
+  padding: 0;
+  overflow-x: auto;
+}
+
+.survival-board-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.survival-board-table th,
+.survival-board-table td {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.survival-board-table th {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--surface-soft);
+}
+
+.survival-board-table tr.is-me {
+  background: var(--signal-dim);
+}
+
+.survival-rank-num {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.survival-rank-num.is-top {
+  color: var(--signal);
+}
+
+.survival-user-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.survival-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 16px 22px;
+}
+
+.survival-hp-wrap {
+  flex: 1 1 280px;
+  min-width: 220px;
+}
+
+.survival-hp-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.survival-hp-num {
+  font-family: var(--font-mono);
+  font-size: 16px;
+}
+
+.survival-hp-bar {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--track-bg);
+  overflow: hidden;
+}
+
+.survival-hp-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s var(--ease);
+}
+
+.survival-hp-fill.is-healthy {
+  background: var(--success);
+}
+
+.survival-hp-fill.is-low {
+  background: var(--warn);
+}
+
+.survival-hp-fill.is-critical {
+  background: var(--danger);
+}
+
+.survival-hud-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.result-feedback.warn {
+  background: var(--warn-dim);
+  color: var(--warn);
+  border-color: rgba(180, 83, 9, 0.25);
+}
+
+.tag-danger {
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+.survival-summary-card {
+  padding: 24px;
+}
+
+.survival-summary-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.survival-summary-head h2 {
+  margin: 8px 0 4px;
+}
+
+.survival-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.survival-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.survival-stat-box {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--surface-soft);
+}
+
+.survival-stat-box strong {
+  font-family: var(--font-mono);
+  font-size: 24px;
+}
+
+.survival-review-list {
+  display: grid;
+  gap: 14px;
+}
+
+.survival-review-item {
+  padding: 18px 22px;
+}
+
+.survival-review-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.survival-review-item h3 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+
+.survival-review-a {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  display: grid;
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .survival-active-banner,
+  .survival-history-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .survival-history-score {
+    justify-items: start;
+  }
+}

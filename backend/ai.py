@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 import httpx
@@ -61,6 +62,30 @@ class _UserKey:
 
 
 _USER_KEY = ContextVar("mathonline_user_ai_key", default=None)
+_FORCE_PUBLIC = ContextVar("mathonline_force_public", default=False)
+
+
+def public_enabled():
+    """公共模型是否可用：需同时配置接口/模型与允许使用服务端密钥。"""
+    return bool(config.AI_ALLOW_SERVER_KEY and config.AI_ENABLED)
+
+
+def public_reason():
+    if not config.AI_ENABLED:
+        return "公共 AI 未配置。"
+    if not config.AI_ALLOW_SERVER_KEY:
+        return "公共 AI 未开启。"
+    return ""
+
+
+@contextmanager
+def use_public_model():
+    """在作用域内强制走服务端公共模型，屏蔽用户自带密钥。"""
+    token = _FORCE_PUBLIC.set(True)
+    try:
+        yield
+    finally:
+        _FORCE_PUBLIC.reset(token)
 
 
 def bind_user(user_id):
@@ -78,6 +103,8 @@ def model_ready():
 
 
 def personal_settings():
+    if _FORCE_PUBLIC.get():
+        return None
     current = _USER_KEY.get()
     if current is None:
         return None
@@ -119,6 +146,8 @@ def vision_settings():
 
 
 def enabled():
+    if _FORCE_PUBLIC.get():
+        return public_enabled()
     current = _USER_KEY.get()
     if current is not None:
         if not model_ready():
@@ -130,6 +159,8 @@ def enabled():
 
 
 def reason():
+    if _FORCE_PUBLIC.get():
+        return public_reason()
     current = _USER_KEY.get()
     if current is not None:
         if not model_ready():
@@ -148,6 +179,10 @@ def resolve_key(explicit=None):
     """按优先级返回密钥：显式参数、当前用户密钥、允许时的服务端密钥。"""
     if explicit:
         return explicit
+    if _FORCE_PUBLIC.get():
+        if public_enabled() and config.AI_API_KEY:
+            return config.AI_API_KEY
+        raise AIUnavailable(public_reason())
     current = _USER_KEY.get()
     if current is not None and current.available():
         return current.key()
