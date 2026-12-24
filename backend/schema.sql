@@ -305,7 +305,7 @@ CREATE TABLE IF NOT EXISTS survival_runs (
  track_id TEXT NOT NULL DEFAULT '',
  track_label TEXT NOT NULL,
  filters TEXT NOT NULL DEFAULT '{}',
- rule_version TEXT NOT NULL DEFAULT 'v1-cb',
+ rule_version TEXT NOT NULL DEFAULT 'v2-all',
  grading_model TEXT NOT NULL DEFAULT '',
  status TEXT NOT NULL CHECK(status IN ('active','finished')),
  end_reason TEXT NOT NULL DEFAULT '',

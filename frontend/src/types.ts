@@ -506,9 +506,17 @@ export interface SurvivalTrack {
   total_count: number;
   choice_count: number;
   blank_count: number;
+  solution_count: number;
   ready: boolean;
   needs_ai: boolean;
   best_run: SurvivalRun | null;
+}
+
+export interface SurvivalGradingDetail {
+  mode?: string;
+  points?: AiGradingPoint[];
+  transcript?: string;
+  image_ids?: string[];
 }
 
 export interface SurvivalAnswer {
@@ -523,20 +531,21 @@ export interface SurvivalItem {
   seq: number;
   problem_id: string;
   problem_version: number;
-  problem_type: "choice" | "blank";
+  problem_type: "choice" | "blank" | "solution";
   status: "pending" | "current" | "settled" | "voided";
-  outcome: "" | "correct" | "incorrect" | "give_up";
+  outcome: "" | "correct" | "partial" | "incorrect" | "give_up";
   hp_delta_half: number;
   hp_delta: number;
   hp_after_half: number;
   hp_after: number;
   submitted_text: string;
   submitted_options: string[];
+  submitted_images?: ImageAsset[];
   grading_source: "" | "choice" | "algorithm" | "ai" | "give_up";
   grading_model: string;
   score: number;
   max_score: number;
-  grading_detail: Record<string, unknown>;
+  grading_detail: SurvivalGradingDetail;
   settled_at: string | null;
   title: string;
   year: number;
@@ -554,6 +563,7 @@ export interface SurvivalOverview {
   max_hp: number;
   min_candidates: number;
   public_ai_available: boolean;
+  public_vision_available: boolean;
   public_ai_reason: string;
   public_model: string;
   user_ai_available: boolean;

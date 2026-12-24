@@ -1,4 +1,4 @@
-"""生存模式 v1 引擎：选择与填空连续闯关、生命结算与预设赛道排行榜。"""
+"""生存模式 v2 引擎：全题型（选择/填空/解答）连续闯关、AI 逐点判分与排行榜。"""
 
 import logging
 import secrets
@@ -7,77 +7,82 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from . import ai, domain, grading, rate_limit, topics
+from . import ai, domain, grading, rate_limit, topics, vision
 from .auth import avatar_url, now
 from .store import atomic_store, read_store
 
-RULE_VERSION = "v1-cb"
+RULE_VERSION = "v2-all"
 INITIAL_HP_HALF = 16
 MAX_HP_HALF = 20
 DELTA_CORRECT_HALF = 1
+DELTA_SOLUTION_CORRECT_HALF = 2
+DELTA_SOLUTION_PARTIAL_HALF = 0
 DELTA_WRONG_HALF = -2
+PARTIAL_THRESHOLD = 0.6
+MAX_SUBMISSION_IMAGES = 5
 MIN_CANDIDATES = 10
 MAX_LEADERBOARD_ITEMS = 50
 MAX_RECENT_HISTORY = 10
-ALLOWED_TYPES = ("choice", "blank")
+ALLOWED_TYPES = ("choice", "blank", "solution")
+AI_TYPES = ("blank", "solution")
 BJ_TZ = timezone(timedelta(hours=8))
 
 TRACKS = [
     {
         "id": "all-math",
-        "label": "综合数学·选填",
-        "description": "覆盖全部已发布数学选择与填空题",
+        "label": "综合数学",
+        "description": "覆盖全部已发布数学选择、填空与解答题",
         "tags": [],
-        "types": ["choice", "blank"],
+        "types": ["choice", "blank", "solution"],
     },
     {
         "id": "kaoyan-1",
-        "label": "考研数学一·选填",
-        "description": "考研数学一历年选择与填空题",
+        "label": "考研数学一",
+        "description": "考研数学一历年选择、填空与解答题",
         "tags": ["考研数学一"],
-        "types": ["choice", "blank"],
+        "types": ["choice", "blank", "solution"],
     },
     {
         "id": "kaoyan-2",
-        "label": "考研数学二·选填",
-        "description": "考研数学二历年选择与填空题",
+        "label": "考研数学二",
+        "description": "考研数学二历年选择、填空与解答题",
         "tags": ["考研数学二"],
-        "types": ["choice", "blank"],
+        "types": ["choice", "blank", "solution"],
     },
     {
         "id": "kaoyan-3",
-        "label": "考研数学三·选填",
-        "description": "考研数学三历年选择与填空题",
+        "label": "考研数学三",
+        "description": "考研数学三历年选择、填空与解答题",
         "tags": ["考研数学三"],
-        "types": ["choice", "blank"],
+        "types": ["choice", "blank", "solution"],
     },
     {
         "id": "cmc-nonmath",
-        "label": "数学竞赛非数·填空",
-        "description": "全国大学生数学竞赛非数学类填空题",
+        "label": "数学竞赛·非数",
+        "description": "全国大学生数学竞赛非数学类填空与解答题",
         "tags": ["全国大学生数学竞赛·非数"],
-        "types": ["blank"],
+        "types": ["choice", "blank", "solution"],
     },
     {
         "id": "bjtu-calc-1",
         "label": "北交期末·微积分上",
-        "description": "北交微积分（上）期末选择与填空题",
+        "description": "北交微积分（上）期末选择、填空与解答题",
         "tags": ["北交期末·微积分上"],
-        "types": ["choice", "blank"],
+        "types": ["choice", "blank", "solution"],
     },
     {
         "id": "bjtu-linear",
         "label": "北交期末·线性代数",
-        "description": "北交线性代数期末选择与填空题",
+        "description": "北交线性代数期末选择、填空与解答题",
         "tags": ["北交期末·线性代数"],
-        "types": ["choice", "blank"],
+        "types": ["choice", "blank", "solution"],
     },
     {
         "id": "bjtu-prob",
         "label": "北交期末·概率论",
-        "description": "北交概率论期末选择题",
+        "description": "北交概率论期末选择、填空与解答题",
         "tags": ["北交期末·概率论"],
-        "types": ["choice"],
+        "types": ["choice", "blank", "solution"],
     },
 ]
 TRACK_BY_ID = {track["id"]: track for track in TRACKS}
@@ -154,7 +159,7 @@ def _custom_track_label(filters):
     if filters.get("year"):
         parts.append(f"{filters['year']}年")
     if filters.get("type") and filters["type"] != ",".join(ALLOWED_TYPES):
-        names = {"choice": "选择题", "blank": "填空题"}
+        names = {"choice": "选择题", "blank": "填空题", "solution": "解答题"}
         parts.append(
             "/".join(names.get(t, t) for t in filters["type"].split(","))
         )
@@ -163,7 +168,7 @@ def _custom_track_label(filters):
         parts.append("、".join(topics.name_for(c) for c in codes) or filters["knowledge"])
     if filters.get("q"):
         parts.append(f"关键词:{filters['q']}")
-    return "自由练习 · " + (" / ".join(parts) if parts else "全部选填")
+    return "自由练习 · " + (" / ".join(parts) if parts else "全题型")
 
 
 def _answers_map(repository):
@@ -275,7 +280,24 @@ def _public_run(run):
     }
 
 
-def _serialize_item(item, problem, answer_payload=None, include_answer=False):
+def _submitted_images_info(detail, repository):
+    ids = (detail or {}).get("image_ids") or []
+    if not ids or repository is None:
+        return []
+    result = []
+    with read_store(repository) as reader:
+        if hasattr(reader, "prime"):
+            reader.prime("media_assets", ids)
+        for aid in ids:
+            info = _asset_info(aid, reader)
+            if info:
+                result.append(info)
+    return result
+
+
+def _serialize_item(
+    item, problem, answer_payload=None, include_answer=False, repository=None
+):
     knowledge = (
         topics.resolve(
             problem.get("knowledge_points") or [], problem.get("subject")
@@ -283,6 +305,7 @@ def _serialize_item(item, problem, answer_payload=None, include_answer=False):
         if problem
         else []
     )
+    detail = item.get("grading_detail") or {}
     payload = {
         "id": item["id"],
         "seq": item["seq"],
@@ -297,11 +320,12 @@ def _serialize_item(item, problem, answer_payload=None, include_answer=False):
         "hp_after": item["hp_after_half"] / 2.0,
         "submitted_text": item.get("submitted_text") or "",
         "submitted_options": item.get("submitted_options") or [],
+        "submitted_images": _submitted_images_info(detail, repository),
         "grading_source": item.get("grading_source") or "",
         "grading_model": item.get("grading_model") or "",
         "score": item.get("score") or 0,
         "max_score": item.get("max_score") or 1,
-        "grading_detail": item.get("grading_detail") or {},
+        "grading_detail": detail,
         "settled_at": item.get("settled_at"),
         "title": problem.get("title", "题目已删除") if problem else "题目已删除",
         "year": problem.get("year", 0) if problem else 0,
@@ -368,6 +392,7 @@ def overview(user=None, repository=None):
         rows = _track_candidates(track, eligible)
         choice_count = sum(1 for p in rows if p["type"] == "choice")
         blank_count = sum(1 for p in rows if p["type"] == "blank")
+        solution_count = sum(1 for p in rows if p["type"] == "solution")
         best = best_by_track.get(track["id"])
         track_cards.append(
             {
@@ -378,8 +403,9 @@ def overview(user=None, repository=None):
                 "total_count": len(rows),
                 "choice_count": choice_count,
                 "blank_count": blank_count,
+                "solution_count": solution_count,
                 "ready": len(rows) >= MIN_CANDIDATES,
-                "needs_ai": blank_count > 0,
+                "needs_ai": (blank_count + solution_count) > 0,
                 "best_run": _public_run(best) if best else None,
             }
         )
@@ -406,6 +432,7 @@ def overview(user=None, repository=None):
         "max_hp": MAX_HP_HALF / 2.0,
         "min_candidates": MIN_CANDIDATES,
         "public_ai_available": ai.public_enabled(),
+        "public_vision_available": ai.public_vision_enabled(),
         "public_ai_reason": ai.public_reason(),
         "public_model": ai.config.AI_MODEL if ai.public_enabled() else "",
         "user_ai_available": ai.enabled(),
@@ -441,14 +468,14 @@ def start_run(user, mode, track_id="", filters=None, repository=None):
     if len(candidates) < MIN_CANDIDATES:
         raise HTTPException(
             400,
-            f"当前范围内仅 {len(candidates)} 道可判分选填题，至少需要 {MIN_CANDIDATES} 道才能开局。",
+            f"当前范围内仅 {len(candidates)} 道可判分题目，至少需要 {MIN_CANDIDATES} 道才能开局。",
         )
 
-    has_blank = any(p["type"] == "blank" for p in candidates)
-    if mode == "ranked" and has_blank and not ai.public_enabled():
+    has_ai_type = any(p["type"] in AI_TYPES for p in candidates)
+    if mode == "ranked" and has_ai_type and not ai.public_enabled():
         raise HTTPException(
             503,
-            ai.public_reason() or "公共 AI 判题暂不可用，暂不能开启包含填空题的计榜挑战。",
+            ai.public_reason() or "公共 AI 判题暂不可用，暂不能开启包含填空或解答题的计榜挑战。",
         )
 
     shuffled = list(candidates)
@@ -457,7 +484,9 @@ def start_run(user, mode, track_id="", filters=None, repository=None):
     ts = now()
     run_id = str(uuid4())
     grading_model = (
-        ai.config.AI_MODEL if (mode == "ranked" and has_blank and ai.public_enabled()) else ""
+        ai.config.AI_MODEL
+        if (mode == "ranked" and has_ai_type and ai.public_enabled())
+        else ""
     )
     run = {
         "id": run_id,
@@ -623,12 +652,54 @@ def get_active(user, repository=None):
     ans_payload = _serialize_answer(a, repository) if include_answer else None
     return {
         "run": _public_run(run),
-        "current_item": _serialize_item(current, p, ans_payload, include_answer),
+        "current_item": _serialize_item(
+            current, p, ans_payload, include_answer, repository
+        ),
     }
 
 
-def _evaluate_blank(run, problem, answer, cleaned_text):
-    verdict = grading.algorithmic_verdict(answer.get("text", ""), cleaned_text)
+def _validate_submission_images(image_ids, user, repository):
+    ids = list(image_ids or [])
+    if len(ids) > MAX_SUBMISSION_IMAGES:
+        raise HTTPException(400, f"每题最多上传 {MAX_SUBMISSION_IMAGES} 张作答图片。")
+    if len(set(ids)) != len(ids):
+        raise HTTPException(400, "图片不可重复。")
+    for aid in ids:
+        asset = repository.get("media_assets", id=aid)
+        if (
+            not asset
+            or asset.get("owner_id") != user["id"]
+            or asset.get("purpose") != "submission"
+        ):
+            raise HTTPException(403, "图片不属于本次内容或当前用户。")
+    return ids
+
+
+def _transcribe_submission_images(run, user, image_ids, repository):
+    if not image_ids:
+        return {"available": True, "text": "", "reason": ""}
+    try:
+        if run["mode"] == "ranked":
+            with ai.use_public_model():
+                transcribed = vision.transcribe_images(user, image_ids, repository)
+        else:
+            transcribed = vision.transcribe_images(user, image_ids, repository)
+    except vision.VisionUnavailable as exc:
+        logging.getLogger("mathonline").warning(
+            "Survival image transcription unavailable for run %s: %s",
+            run["id"],
+            type(exc).__name__,
+        )
+        return {
+            "available": False,
+            "text": "",
+            "reason": str(exc) or "图片作答转写暂不可用，未扣生命，请重试。",
+        }
+    return {"available": True, "text": transcribed["text"], "reason": ""}
+
+
+def _evaluate_blank(run, problem, answer, effective_text):
+    verdict = grading.algorithmic_verdict(answer.get("text", ""), effective_text)
     if verdict is not None:
         return {
             "available": True,
@@ -639,10 +710,10 @@ def _evaluate_blank(run, problem, answer, cleaned_text):
         }
     if run["mode"] == "ranked":
         with ai.use_public_model():
-            graded = grading.judge(problem, answer, cleaned_text)
+            graded = grading.judge(problem, answer, effective_text)
             fallback_reason = grading.failure_reason() or ai.public_reason()
     else:
-        graded = grading.judge(problem, answer, cleaned_text)
+        graded = grading.judge(problem, answer, effective_text)
         fallback_reason = grading.failure_reason() or ai.reason()
 
     if graded is None:
@@ -662,7 +733,46 @@ def _evaluate_blank(run, problem, answer, cleaned_text):
     }
 
 
-def _sync_learning_records(tx, user_id, problem, outcome, sub_text, ts):
+def _evaluate_solution(run, problem, answer, effective_text):
+    if run["mode"] == "ranked":
+        with ai.use_public_model():
+            graded = grading.judge(problem, answer, effective_text)
+            fallback_reason = grading.failure_reason() or ai.public_reason()
+    else:
+        graded = grading.judge(problem, answer, effective_text)
+        fallback_reason = grading.failure_reason() or ai.reason()
+
+    if graded is None:
+        return {
+            "available": False,
+            "reason": fallback_reason or "判题服务暂时不可用，未扣生命，请重试。",
+        }
+
+    max_score = max(1, int(graded.get("max_score") or 1))
+    score = int(graded.get("score") or 0)
+    if score >= max_score:
+        outcome = "correct"
+        delta = DELTA_SOLUTION_CORRECT_HALF
+    elif (score / max_score) >= PARTIAL_THRESHOLD:
+        outcome = "partial"
+        delta = DELTA_SOLUTION_PARTIAL_HALF
+    else:
+        outcome = "incorrect"
+        delta = DELTA_WRONG_HALF
+
+    return {
+        "available": True,
+        "outcome": outcome,
+        "delta": delta,
+        "score": score,
+        "max_score": max_score,
+        "points": graded.get("points") or [],
+        "model": graded.get("model") or "",
+        "reason": "",
+    }
+
+
+def _sync_learning_records(tx, user_id, problem, outcome, sub_text, image_ids, ts):
     """同步学习状态：不会写 answer_access，作答写 user_problem_progress；绝不触发每日打卡。"""
     if outcome == "give_up":
         old_access = tx.get(
@@ -681,13 +791,16 @@ def _sync_learning_records(tx, user_id, problem, outcome, sub_text, ts):
         )
         return
 
+    progress_result = "correct" if outcome == "correct" else "incorrect"
     old = tx.get("user_problem_progress", user_id=user_id, problem_id=problem["id"])
     revision = (old["revision"] if old else 0) + 1
-    ever_correct = bool(old and old.get("ever_correct")) or outcome == "correct"
-    ever_incorrect = bool(old and old.get("ever_incorrect")) or outcome == "incorrect"
+    ever_correct = bool(old and old.get("ever_correct")) or progress_result == "correct"
+    ever_incorrect = (
+        bool(old and old.get("ever_incorrect")) or progress_result == "incorrect"
+    )
     correct_version = (
         problem["version"]
-        if outcome == "correct"
+        if progress_result == "correct"
         else (old.get("correct_version") if old else None)
     )
     tx.put(
@@ -696,7 +809,7 @@ def _sync_learning_records(tx, user_id, problem, outcome, sub_text, ts):
             "id": old["id"] if old else f"{user_id}:{problem['id']}",
             "user_id": user_id,
             "problem_id": problem["id"],
-            "result": outcome,
+            "result": progress_result,
             "result_source": "survival",
             "ever_correct": ever_correct,
             "ever_incorrect": ever_incorrect,
@@ -704,7 +817,7 @@ def _sync_learning_records(tx, user_id, problem, outcome, sub_text, ts):
             "revision": revision,
             "problem_version": problem["version"],
             "text": sub_text,
-            "image_ids": [],
+            "image_ids": list(image_ids or []),
             "last_at": ts,
         },
     )
@@ -716,6 +829,7 @@ def submit_item(
     seq,
     selected_options=None,
     text="",
+    image_ids=None,
     give_up=False,
     repository=None,
 ):
@@ -774,12 +888,16 @@ def submit_item(
 
     sub_text = ""
     sub_opts = []
+    sub_images = []
+    max_score = 1
+    grading_detail = {}
     if give_up:
         outcome = "give_up"
         delta = DELTA_WRONG_HALF
         grading_source = "give_up"
         grading_model = ""
         score = 0
+        grading_detail = {"mode": "give_up"}
     elif item["problem_type"] == "choice":
         opts = set(selected_options or [])
         if (
@@ -796,32 +914,84 @@ def submit_item(
         score = 1 if is_correct else 0
         sub_opts = sorted(opts)
         sub_text = ", ".join(sub_opts)
+        grading_detail = {"mode": "choice"}
     else:
+        sub_images = _validate_submission_images(image_ids, user, repository)
         cleaned = (text or "").strip()
-        if not cleaned:
-            raise HTTPException(400, "请填写填空作答内容。")
-        verdict = _evaluate_blank(run, p, a, cleaned)
-        if not verdict["available"]:
-            logging.getLogger("mathonline").warning(
-                "Survival blank grading unavailable for run %s: %s",
-                run_id,
-                verdict["reason"],
-            )
+        if not cleaned and not sub_images:
+            raise HTTPException(400, "请填写作答或上传作答图片。")
+        transcribed = _transcribe_submission_images(run, user, sub_images, repository)
+        if not transcribed["available"]:
             return {
                 "available": False,
                 "voided": False,
-                "reason": verdict["reason"],
+                "reason": transcribed["reason"],
                 "run": _public_run(run),
-                "item": _serialize_item(item, p, None, False),
+                "item": _serialize_item(item, p, None, False, repository),
                 "answer": None,
             }
-        is_correct = verdict["correct"]
-        outcome = "correct" if is_correct else "incorrect"
-        delta = DELTA_CORRECT_HALF if is_correct else DELTA_WRONG_HALF
-        grading_source = verdict["source"]
-        grading_model = verdict["model"]
-        score = 1 if is_correct else 0
-        sub_text = cleaned
+        transcript = transcribed["text"]
+        effective_text = (
+            f"{cleaned}\n\n{transcript}" if (cleaned and transcript) else (cleaned or transcript)
+        )
+        if item["problem_type"] == "blank":
+            verdict = _evaluate_blank(run, p, a, effective_text)
+            if not verdict["available"]:
+                logging.getLogger("mathonline").warning(
+                    "Survival blank grading unavailable for run %s: %s",
+                    run_id,
+                    verdict["reason"],
+                )
+                return {
+                    "available": False,
+                    "voided": False,
+                    "reason": verdict["reason"],
+                    "run": _public_run(run),
+                    "item": _serialize_item(item, p, None, False, repository),
+                    "answer": None,
+                }
+            is_correct = verdict["correct"]
+            outcome = "correct" if is_correct else "incorrect"
+            delta = DELTA_CORRECT_HALF if is_correct else DELTA_WRONG_HALF
+            grading_source = verdict["source"]
+            grading_model = verdict["model"]
+            score = 1 if is_correct else 0
+            max_score = 1
+            sub_text = cleaned
+            grading_detail = {
+                "mode": grading_source,
+                "transcript": transcript,
+                "image_ids": sub_images,
+            }
+        else:
+            verdict = _evaluate_solution(run, p, a, effective_text)
+            if not verdict["available"]:
+                logging.getLogger("mathonline").warning(
+                    "Survival solution grading unavailable for run %s: %s",
+                    run_id,
+                    verdict["reason"],
+                )
+                return {
+                    "available": False,
+                    "voided": False,
+                    "reason": verdict["reason"],
+                    "run": _public_run(run),
+                    "item": _serialize_item(item, p, None, False, repository),
+                    "answer": None,
+                }
+            outcome = verdict["outcome"]
+            delta = verdict["delta"]
+            grading_source = "ai"
+            grading_model = verdict["model"]
+            score = verdict["score"]
+            max_score = verdict["max_score"]
+            sub_text = cleaned
+            grading_detail = {
+                "mode": "ai",
+                "points": verdict["points"],
+                "transcript": transcript,
+                "image_ids": sub_images,
+            }
 
     ts = now()
     with atomic_store(repository) as tx:
@@ -846,8 +1016,8 @@ def submit_item(
         fresh_item["grading_source"] = grading_source
         fresh_item["grading_model"] = grading_model
         fresh_item["score"] = score
-        fresh_item["max_score"] = 1
-        fresh_item["grading_detail"] = {"mode": grading_source}
+        fresh_item["max_score"] = max_score
+        fresh_item["grading_detail"] = grading_detail
         fresh_item["settled_at"] = ts
 
         fresh_run["hp_half"] = new_hp
@@ -862,7 +1032,7 @@ def submit_item(
 
         tx.put("survival_run_items", fresh_item)
         tx.put("survival_runs", fresh_run)
-        _sync_learning_records(tx, user["id"], p, outcome, sub_text, ts)
+        _sync_learning_records(tx, user["id"], p, outcome, sub_text, sub_images, ts)
 
     ans_payload = _serialize_answer(a, repository)
     return {
@@ -870,7 +1040,7 @@ def submit_item(
         "voided": False,
         "reason": "",
         "run": _public_run(fresh_run),
-        "item": _serialize_item(fresh_item, p, ans_payload, True),
+        "item": _serialize_item(fresh_item, p, ans_payload, True, repository),
         "answer": ans_payload,
     }
 
@@ -961,7 +1131,7 @@ def get_run_detail(user, run_id, repository=None):
             if include_answer
             else None
         )
-        serialized.append(_serialize_item(item, p, ans, include_answer))
+        serialized.append(_serialize_item(item, p, ans, include_answer, repository))
 
     eligible_ranked = (
         run["mode"] == "ranked"

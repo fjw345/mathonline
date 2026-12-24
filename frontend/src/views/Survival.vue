@@ -239,8 +239,8 @@ async function abandonActive() {
     <div>
       <h1 class="page-title">生存模式</h1>
       <p class="page-lead">
-        初始 8 点生命（上限 10），选填答对 +0.5、答错或不会
-        -1.0，看看你能坚持几题。
+        初始 8 点生命（上限 10）。选填答对 +0.5、错/不会 -1.0；解答全对
+        +1.0、≥60% 保血 0、低分/不会 -1.0。
       </p>
     </div>
     <div class="head-actions">
@@ -322,7 +322,7 @@ async function abandonActive() {
       >
         公共 AI 判题当前未就绪（{{
           overview.public_ai_reason || "未配置"
-        }}）：仅包含选择题的「北交期末·概率论」可正常开局；含填空题的计榜赛道需公共模型支持。
+        }}）：包含填空题或解答题的计榜赛道需公共模型支持。
       </div>
 
       <section class="survival-section">
@@ -350,7 +350,9 @@ async function abandonActive() {
             <h3>{{ track.label }}</h3>
             <p class="survival-track-desc">{{ track.description }}</p>
             <p class="small-text muted">
-              选择 {{ track.choice_count }} · 填空 {{ track.blank_count }}
+              选择 {{ track.choice_count }} · 填空 {{ track.blank_count }} ·
+              解答
+              {{ track.solution_count }}
             </p>
 
             <div class="survival-track-best">
@@ -409,7 +411,7 @@ async function abandonActive() {
             <SlidersHorizontal :size="18" />
             <strong>自由练习（不计榜）</strong>
             <span class="small-text muted"
-              >自定义标签、年份、选填题型与知识点，至少需
+              >自定义标签、年份、题型与知识点，至少需
               {{ overview.min_candidates }} 题</span
             >
           </span>
@@ -451,9 +453,10 @@ async function abandonActive() {
             <label class="field">
               题型
               <select v-model="customFilters.type" class="select">
-                <option value="">选择 + 填空</option>
+                <option value="">全部题型（选 / 填 / 解答）</option>
                 <option value="choice">仅选择题</option>
                 <option value="blank">仅填空题</option>
+                <option value="solution">仅解答题</option>
               </select>
             </label>
             <label class="field">

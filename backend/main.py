@@ -215,6 +215,7 @@ class SurvivalSubmitInput(BaseModel):
     seq: int = Field(ge=0)
     selected_options: list[str] = Field(default_factory=list, max_length=20)
     text: str = Field(default="", max_length=20000)
+    image_ids: list[str] = Field(default_factory=list, max_length=5)
     give_up: bool = False
 
 
@@ -2598,6 +2599,7 @@ def survival_submit(run_id: str, body: SurvivalSubmitInput, request: Request):
             body.seq,
             body.selected_options,
             body.text,
+            body.image_ids,
             body.give_up,
             store,
         )

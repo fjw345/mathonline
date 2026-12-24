@@ -70,6 +70,16 @@ def public_enabled():
     return bool(config.AI_ALLOW_SERVER_KEY and config.AI_ENABLED)
 
 
+def public_vision_enabled():
+    """公共视觉模型是否可用：需开启服务端密钥并配齐视觉接口、密钥与模型。"""
+    return bool(
+        config.AI_ALLOW_SERVER_KEY
+        and config.AI_VISION_BASE_URL
+        and config.AI_VISION_API_KEY
+        and config.AI_VISION_MODEL
+    )
+
+
 def public_reason():
     if not config.AI_ENABLED:
         return "公共 AI 未配置。"
@@ -134,6 +144,14 @@ def model_name(role="text"):
 
 
 def vision_settings():
+    if _FORCE_PUBLIC.get():
+        if public_vision_enabled():
+            return (
+                config.AI_VISION_BASE_URL,
+                config.AI_VISION_API_KEY,
+                config.AI_VISION_MODEL,
+            )
+        return "", "", ""
     settings = personal_settings()
     if settings and settings.get("vision_model"):
         return base_endpoint(), settings["api_key"], settings["vision_model"]

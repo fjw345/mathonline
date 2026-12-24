@@ -1,4 +1,4 @@
-"""生存模式 v1 离线测试：赛道过滤、血量结算、公共模型锁定、学习联动与排行榜。"""
+"""生存模式 v2 离线测试：全题型赛道、解答题三段结算、拍照转写复用、公共模型锁定与排行榜。"""
 
 import json
 from datetime import datetime, timedelta, timezone
@@ -88,7 +88,7 @@ def test_overview_tracks_and_custom_threshold(env):
         "sol-1",
         ptype="solution",
         tags=["北交期末·概率论"],
-        question_text="解答题不应进入选填赛道",
+        question_text="解答题应进入全题型赛道",
         answer_text="解答过程",
     )
     _seed_problem(
@@ -103,6 +103,8 @@ def test_overview_tracks_and_custom_threshold(env):
     resp = env["one"].get("/api/v1/survival/overview")
     assert resp.status_code == 200
     data = resp.json()
+    assert data["rule_version"] == "v2-all"
+    assert "public_vision_available" in data
     track_ids = [t["id"] for t in data["tracks"]]
     assert track_ids == [
         "all-math",
@@ -117,10 +119,13 @@ def test_overview_tracks_and_custom_threshold(env):
     assert all("微积分下" not in t["label"] for t in data["tracks"])
 
     by_id = {t["id"]: t for t in data["tracks"]}
-    assert by_id["bjtu-prob"]["total_count"] == 11
+    assert by_id["bjtu-prob"]["choice_count"] == 11
+    assert by_id["bjtu-prob"]["solution_count"] == 1
+    assert by_id["bjtu-prob"]["total_count"] == 12
+    assert by_id["bjtu-prob"]["needs_ai"] is True
     assert by_id["bjtu-prob"]["ready"] is True
     assert by_id["bjtu-calc-1"]["total_count"] == 10
-    assert by_id["all-math"]["total_count"] == 31
+    assert by_id["all-math"]["total_count"] == 32
 
     # 自由练习候选不足 10 题应拒绝开局
     too_few = env["one"].post(
@@ -488,7 +493,7 @@ def test_leaderboard_periods_tiebreakers_dedup_and_privacy(env, monkeypatch):
         ),
     )
 
-    def add_run(user_id, passed, settled, hp_half, finished_utc, *, mode="ranked", rule="v1-cb"):
+    def add_run(user_id, passed, settled, hp_half, finished_utc, *, mode="ranked", rule="v2-all"):
         db.put(
             "survival_runs",
             {
@@ -560,3 +565,190 @@ def test_cross_user_isolation(env):
     )
     assert env["two"].post(f"/api/v1/survival/runs/{rid}/next").status_code == 403
     assert env["two"].post(f"/api/v1/survival/runs/{rid}/abandon").status_code == 403
+
+
+def test_solution_three_tier_settlement_and_vision_transcription(env, monkeypatch):
+    db = env["db"]
+    monkeypatch.setattr(grading, "store", db)
+    monkeypatch.setattr(config, "AI_ENABLED", True)
+    monkeypatch.setattr(config, "AI_ALLOW_SERVER_KEY", True)
+    monkeypatch.setattr(config, "AI_BASE_URL", "https://public.invalid/v1")
+    monkeypatch.setattr(config, "AI_API_KEY", "public-text-key")
+    monkeypatch.setattr(config, "AI_MODEL", "public-text-model")
+    monkeypatch.setattr(config, "AI_VISION_BASE_URL", "https://public-vision.invalid/v1")
+    monkeypatch.setattr(config, "AI_VISION_API_KEY", "public-vision-key")
+    monkeypatch.setattr(config, "AI_VISION_MODEL", "public-vision-model")
+    monkeypatch.setattr(
+        config,
+        "AI_KEY_SECRET",
+        "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+    )
+
+    for i in range(10):
+        _seed_problem(
+            db,
+            f"sol-calc-{i}",
+            ptype="solution",
+            tags=["北交期末·微积分上"],
+            question_text=f"求极限 {i}",
+            answer_text="解：步骤1；步骤2；步骤3；步骤4，答案为 1。",
+        )
+
+    one_row = db.get("profiles", email="one@test.local")
+    user_ai.save(
+        one_row["id"],
+        "sk-personal-key-9999",
+        {
+            "provider": "openai",
+            "model": "personal-text-model",
+            "vision_model": "personal-vision-model",
+        },
+    )
+
+    upload = env["one"].post(
+        "/api/v1/uploads",
+        data={"purpose": "submission"},
+        files={"file": ("handwriting.png", env["raw"], "image/png")},
+    )
+    assert upload.status_code == 200
+    sub_img_id = upload.json()["id"]
+
+    mode = {"hits": 4, "vision_fail": False, "grade_fail": False}
+    vision_calls = []
+    text_calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        auth_header = (headers or {}).get("Authorization", "")
+        model = (json or {}).get("model", "")
+        content = (json or {}).get("messages", [{}])[-1].get("content", "")
+        if isinstance(content, list):
+            vision_calls.append({"url": url, "auth": auth_header, "model": model})
+            if mode["vision_fail"]:
+                raise httpx.ReadTimeout("vision timeout")
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "解：由洛必达法则得结果为 1。"}}]},
+            )
+        text_calls.append({"url": url, "auth": auth_header, "model": model})
+        if mode["grade_fail"]:
+            raise httpx.ReadTimeout("grade timeout")
+        if "得分点列表：" in str(content):
+            pts = [
+                {"id": idx, "hit": idx <= mode["hits"], "note": f"点{idx}说明"}
+                for idx in range(1, 5)
+            ]
+            import json as _json
+
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": _json.dumps({"points": pts})}}]},
+            )
+        import json as _json
+
+        rubric = {"points": [f"步骤{idx}" for idx in range(1, 5)]}
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": _json.dumps(rubric)}}]},
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    # 开始计榜挑战（锁定公共视觉 + 公共文本模型）
+    ranked = env["one"].post(
+        "/api/v1/survival/runs",
+        json={"mode": "ranked", "track_id": "bjtu-calc-1"},
+    ).json()
+    rid = ranked["run"]["id"]
+    assert ranked["run"]["rule_version"] == "v2-all"
+
+    # 1. 视觉转写失败 -> available=False，不扣血，不解锁答案
+    p0 = ranked["current_item"]["problem_id"]
+    mode["vision_fail"] = True
+    vfail = env["one"].post(
+        f"/api/v1/survival/runs/{rid}/submit",
+        json={"seq": 0, "image_ids": [sub_img_id]},
+    ).json()
+    assert vfail["available"] is False
+    assert vfail["run"]["hp"] == 8.0
+    assert vfail["answer"] is None
+    assert db.get("user_problem_progress", user_id=one_row["id"], problem_id=p0) is None
+
+    # 2. 判分失败 -> available=False，不扣血，不解锁答案
+    mode["vision_fail"] = False
+    mode["grade_fail"] = True
+    gfail = env["one"].post(
+        f"/api/v1/survival/runs/{rid}/submit",
+        json={"seq": 0, "image_ids": [sub_img_id]},
+    ).json()
+    assert gfail["available"] is False
+    assert gfail["run"]["hp"] == 8.0
+    assert gfail["answer"] is None
+
+    # 3. 纯图片重交全命中（4/4）-> +1.0，计通过，走公共视觉与公共文本模型
+    mode["grade_fail"] = False
+    mode["hits"] = 4
+    ok = env["one"].post(
+        f"/api/v1/survival/runs/{rid}/submit",
+        json={"seq": 0, "image_ids": [sub_img_id]},
+    ).json()
+    assert ok["available"] is True
+    assert ok["item"]["outcome"] == "correct"
+    assert ok["item"]["hp_delta"] == 1.0
+    assert ok["item"]["score"] == 4
+    assert ok["item"]["max_score"] == 4
+    assert ok["run"]["hp"] == 9.0
+    assert ok["run"]["passed_count"] == 1
+    assert ok["item"]["grading_detail"]["transcript"] == "解：由洛必达法则得结果为 1。"
+    assert len(ok["item"]["grading_detail"]["points"]) == 4
+    assert [img["id"] for img in ok["item"]["submitted_images"]] == [sub_img_id]
+    assert vision_calls[-1]["auth"] == "Bearer public-vision-key"
+    assert vision_calls[-1]["model"] == "public-vision-model"
+    assert text_calls[-1]["auth"] == "Bearer public-text-key"
+    assert text_calls[-1]["model"] == "public-text-model"
+    assert db.get("user_mistakes", user_id=one_row["id"], problem_id=p0) is None
+    assert db.get("user_problem_progress", user_id=one_row["id"], problem_id=p0)["correct_version"] == 1
+
+    # 4. 部分命中（3/4 = 75%）-> partial，0 保血，不计通过，入错题本
+    p1 = env["one"].post(f"/api/v1/survival/runs/{rid}/next").json()["current_item"]["problem_id"]
+    mode["hits"] = 3
+    partial = env["one"].post(
+        f"/api/v1/survival/runs/{rid}/submit",
+        json={"seq": 1, "text": "写出了大部分步骤"},
+    ).json()
+    assert partial["item"]["outcome"] == "partial"
+    assert partial["item"]["hp_delta"] == 0.0
+    assert partial["run"]["hp"] == 9.0
+    assert partial["run"]["passed_count"] == 1
+    assert partial["run"]["settled_count"] == 2
+    assert db.get("user_mistakes", user_id=one_row["id"], problem_id=p1)["active"] is True
+
+    # 5. 低分未通过（1/4 = 25%）-> incorrect，-1.0，入错题本
+    p2 = env["one"].post(f"/api/v1/survival/runs/{rid}/next").json()["current_item"]["problem_id"]
+    mode["hits"] = 1
+    miss = env["one"].post(
+        f"/api/v1/survival/runs/{rid}/submit",
+        json={"seq": 2, "text": "乱写"},
+    ).json()
+    assert miss["item"]["outcome"] == "incorrect"
+    assert miss["item"]["hp_delta"] == -1.0
+    assert miss["run"]["hp"] == 8.0
+    assert db.get("user_mistakes", user_id=one_row["id"], problem_id=p2)["active"] is True
+
+    # 6. 主动结束计榜局，开启自由练习验证个人视觉与文本模型生效
+    env["one"].post(f"/api/v1/survival/runs/{rid}/abandon")
+    custom = env["one"].post(
+        "/api/v1/survival/runs",
+        json={"mode": "custom", "filters": {"tag": "北交期末·微积分上", "type": "solution"}},
+    ).json()
+    cid = custom["run"]["id"]
+    mode["hits"] = 4
+    cres = env["one"].post(
+        f"/api/v1/survival/runs/{cid}/submit",
+        json={"seq": 0, "image_ids": [sub_img_id]},
+    ).json()
+    assert cres["available"] is True
+    assert cres["item"]["grading_model"] == "personal-text-model"
+    assert vision_calls[-1]["auth"] == "Bearer sk-personal-key-9999"
+    assert vision_calls[-1]["model"] == "personal-vision-model"
+    assert text_calls[-1]["auth"] == "Bearer sk-personal-key-9999"
+    assert text_calls[-1]["model"] == "personal-text-model"

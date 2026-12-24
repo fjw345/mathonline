@@ -291,6 +291,11 @@
   color: var(--danger);
 }
 
+.tag-warn {
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
 .survival-summary-card {
   padding: 24px;
 }
